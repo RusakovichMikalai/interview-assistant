@@ -221,6 +221,20 @@ describe("claude-subscription adapter (6.3)", () => {
     expect(sp.count).toBe(1);
   });
 
+  it("drops the synthetic assistant error line so it never reaches the hint (spike 1.4)", async () => {
+    const sp = spawner();
+    const a = claudeSubscriptionAdapter({ profileId: "sub", spawn: sp.spawn });
+    const s = a.start(REQ);
+    await flush();
+    // Captured live from a logged-out `claude -p` (CLI 2.1.332).
+    const text = "Not logged in · Please run /login";
+    sp.children[0].emit({ type: "assistant", message: { model: "<synthetic>", content: [{ type: "text", text }] }, error: "authentication_failed" });
+    sp.children[0].emit({ type: "result", subtype: "success", is_error: true, result: text, api_error_status: null });
+    const got: string[] = [];
+    await expect((async () => { for await (const t of s.tokens) got.push(t); })()).rejects.toBeInstanceOf(AdapterError);
+    expect(got).toEqual([]);
+  });
+
   it("restarts the process after an unexpected exit", async () => {
     const sp = spawner();
     const a = claudeSubscriptionAdapter({ profileId: "sub", spawn: sp.spawn });

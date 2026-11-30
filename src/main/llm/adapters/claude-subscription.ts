@@ -56,6 +56,7 @@ function decodeEvent(line: string): Event {
     message?: { content?: Array<{ type?: string; text?: string }> };
     event?: { delta?: { type?: string; text?: string } };
     rate_limit_info?: { status?: string; resetsAt?: number };
+    error?: string;
     is_error?: boolean;
     result?: unknown;
     api_error_status?: unknown;
@@ -72,6 +73,9 @@ function decodeEvent(line: string): Event {
       return d?.type === "text_delta" && d.text ? { type: "delta", text: d.text } : { type: "other" };
     }
     case "assistant": {
+      // CLI-side errors arrive first as a synthetic message carrying `error`; the
+      // `result` that follows reports them, so the text must not become a hint.
+      if (ev.error) return { type: "other" };
       const text = (ev.message?.content ?? [])
         .filter((c) => c?.type === "text" && c.text)
         .map((c) => c.text)
