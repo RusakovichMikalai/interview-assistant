@@ -54,6 +54,8 @@ Native capture lives in a small N-API addon per OS; frames go to the STT process
 - VIEWER: receives tracks, runs STT + LLM + UI.
 - VIEWER-SOLO: no HOST; audio from a cable splitter or room mic, diarization maps speakers.
 - Pairing: QR or 6-digit code, mutual key pinning, DTLS-SRTP media, mDNS discovery with manual IP fallback. No relay server in MVP (LAN only).
+- Link (spike 1.7): office Wi-Fi isolates clients (no multicast, no client <-> client TCP), so Wi-Fi LAN is a home-only path. The supported office path is a direct cable (Ethernet or USB-C/Thunderbolt) between HOST and VIEWER: a two-node link with no AP, link-local addresses (169.254.x), mDNS works on it. The app lists the cable interface first and shows its address for manual entry. Linux: NetworkManager needs the wired profile set to "Link-Local Only" (no DHCP on a bare cable). Corporate VPN on HOST does not block it (Cisco rules drop only on `cscotun0`).
+- Alternative: relay (TURN) over the internet. Works through isolation, but adds a server and routes traffic via the corporate VPN. Deferred past MVP.
 - Alternative: stream raw PCM over WebSocket. Simpler, no jitter buffer or congestion control. Rejected.
 
 ### D5. Hint pipeline
@@ -105,7 +107,7 @@ HR audio -> VAD -> partial STT --300 ms silence--> speculative LLM request
 - [CLI TTFT may be higher than API] -> Hedge with adaptive threshold; source shown per hint.
 - [T-one not supported by sherpa-onnx] -> Fallback to GigaAM v3.
 - [Chromium/Electron may not see Linux monitor sources] -> Native PipeWire addon.
-- [mDNS blocked on corporate Wi-Fi] -> Manual IP entry.
+- [Corporate Wi-Fi isolates clients: no mDNS, no direct TCP] -> Direct cable between HOST and VIEWER; VIEWER-SOLO when no cable.
 - [Speaker echo mislabels roles] -> AEC with loopback reference; headphones recommended in pre-check.
 - [Hedging doubles API spend on slow periods] -> Accepted by user; prompt caching on backup.
 - [Use may break interview or employer rules, proctoring may detect the app] -> Notice in onboarding; no anti-proctoring features.

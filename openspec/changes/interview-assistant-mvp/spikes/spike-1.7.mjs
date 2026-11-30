@@ -8,6 +8,9 @@
 //   laptop A: node spike-1.7.mjs announce        # answers queries + TCP on 47800
 //   laptop B: node spike-1.7.mjs browse          # finds A, then TCP-connects to it
 //   laptop B: node spike-1.7.mjs connect <ip>    # manual-IP path only
+//   one laptop: node spike-1.7.mjs scan          # any other device's mDNS reaches us?
+//   one laptop + phone: announce, then open http://<ip>:47800 and
+//     http://<hostname>.local:47800 in the phone browser (TCP + mDNS name)
 //   anywhere: node spike-1.7.mjs --selftest      # offline packet check
 //
 // Record per network: browse found yes/no (+ time), TCP ok/fail, both IPs.
@@ -35,8 +38,8 @@ const u16 = (n) => Buffer.from([(n >> 8) & 0xff, n & 0xff]);
 const u32 = (n) => Buffer.from([(n >>> 24) & 0xff, (n >> 16) & 0xff, (n >> 8) & 0xff, n & 0xff]);
 
 /** Query: one PTR question for SERVICE. */
-export function buildQuery() {
-  return Buffer.concat([u16(0), u16(0), u16(1), u16(0), u16(0), u16(0), encodeName(SERVICE), u16(12), u16(1)]);
+export function buildQuery(name = SERVICE) {
+  return Buffer.concat([u16(0), u16(0), u16(1), u16(0), u16(0), u16(0), encodeName(name), u16(12), u16(1)]);
 }
 
 /** Response: one PTR answer SERVICE -> <instance>.SERVICE. */
@@ -84,7 +87,10 @@ function sendAll(sock, buf) {
 
 async function announce() {
   const instance = os.hostname().replace(/\./g, "-");
-  net.createServer((c) => c.end(`iassist-ok ${instance}\n`)).listen(TCP_PORT, () =>
+  // HTTP reply so a phone browser can act as the second peer (client-isolation check).
+  const body = `iassist-ok ${instance}\n`;
+  net.createServer((c) => c.once("data", () => c.end(`HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\n\r\n${body}`)))
+    .listen(TCP_PORT, () =>
     console.log(`TCP listening on ${TCP_PORT}; my IPv4: ${ipv4Addrs().join(", ") || "none"}`),
   );
   const sock = await openSocket();
@@ -99,8 +105,8 @@ async function announce() {
 function tcpCheck(ip) {
   return new Promise((resolve) => {
     const t0 = Date.now();
-    const c = net.connect({ host: ip, port: TCP_PORT, timeout: 3000 });
-    c.once("data", (d) => { console.log(`TCP ${ip}:${TCP_PORT} OK in ${Date.now() - t0} ms: ${String(d).trim()}`); c.end(); resolve(true); });
+    const c = net.connect({ host: ip, port: TCP_PORT, timeout: 3000 }, () => c.write("GET / HTTP/1.0\r\n\r\n"));
+    c.once("data", (d) => { console.log(`TCP ${ip}:${TCP_PORT} OK in ${Date.now() - t0} ms: ${String(d).split("\r\n\r\n").pop().trim()}`); c.end(); resolve(true); });
     c.once("timeout", () => { console.log(`TCP ${ip}:${TCP_PORT} TIMEOUT (client isolation / firewall?)`); c.destroy(); resolve(false); });
     c.once("error", (e) => { console.log(`TCP ${ip}:${TCP_PORT} FAIL: ${e.code || e.message}`); resolve(false); });
   });
@@ -128,6 +134,25 @@ async function browse() {
   if (!(await tcpCheck(found))) process.exitCode = 1;
 }
 
+/** One-laptop check: does ANY other device's mDNS traffic reach us? */
+async function scan() {
+  const own = new Set(ipv4Addrs());
+  const sock = await openSocket();
+  const seen = new Map(); // ip -> packet count
+  sock.on("message", (_buf, rinfo) => {
+    if (own.has(rinfo.address)) return;
+    if (!seen.has(rinfo.address)) console.log(`mDNS from ${rinfo.address}`);
+    seen.set(rinfo.address, (seen.get(rinfo.address) ?? 0) + 1);
+  });
+  sendAll(sock, buildQuery("_services._dns-sd._udp.local")); // DNS-SD meta-query: every service answers
+  await new Promise((r) => setTimeout(r, BROWSE_MS));
+  sock.close();
+  console.log(seen.size
+    ? `inbound mDNS OK: ${seen.size} other device(s): ${[...seen.keys()].join(", ")}`
+    : `inbound mDNS: NOTHING from other devices in ${BROWSE_MS} ms (filtered, or nobody announces)`);
+  if (!seen.size) process.exitCode = 1;
+}
+
 function selftest() {
   const assert = (c, m) => { if (!c) throw new Error("selftest failed: " + m); };
   const q = buildQuery();
@@ -143,5 +168,6 @@ const [mode, arg] = process.argv.slice(2);
 if (mode === "--selftest") selftest();
 else if (mode === "announce") await announce();
 else if (mode === "browse") await browse();
+else if (mode === "scan") await scan();
 else if (mode === "connect" && arg) process.exitCode = (await tcpCheck(arg)) ? 0 : 1;
-else console.log("usage: node spike-1.7.mjs announce | browse | connect <ip> | --selftest");
+else console.log("usage: node spike-1.7.mjs announce | browse | scan | connect <ip> | --selftest");
