@@ -33,6 +33,14 @@ A separate setting "Use Claude subscription" SHALL route hints through the Claud
 - **WHEN** the subscription option is active and an Anthropic API key exists in the user environment
 - **THEN** subscription requests still use the subscription, not that key
 
+#### Scenario: Streaming first token
+- **WHEN** a hint is requested through a warm subscription process
+- **THEN** text appears as token deltas as the model generates, not as one block after the answer completes
+
+#### Scenario: Warm-up notice
+- **WHEN** a session uses the subscription option and its CLI process has not completed a warm-up turn
+- **THEN** the overlay shows a notice to warm up the session before the interview, with an action that runs the warm-up, and the notice clears once warm-up finishes
+
 ### Requirement: Backup chain
 The user SHALL configure an ordered chain of a primary profile and at least one backup profile. A backup API profile SHALL be mandatory when the subscription option is the primary.
 

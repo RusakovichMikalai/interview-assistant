@@ -37,6 +37,7 @@ type Event =
   | { type: "text"; text: string }
   | { type: "limit"; resetAt?: number }
   | { type: "warning" }
+  | { type: "delta"; text: string }
   | { type: "error"; message: string }
   | { type: "login_required" }
   | { type: "done" }
@@ -53,6 +54,7 @@ function decodeEvent(line: string): Event {
   let ev: {
     type?: string;
     message?: { content?: Array<{ type?: string; text?: string }> };
+    event?: { delta?: { type?: string; text?: string } };
     rate_limit_info?: { status?: string; resetsAt?: number };
     is_error?: boolean;
     result?: unknown;
@@ -64,6 +66,11 @@ function decodeEvent(line: string): Event {
     return { type: "other" };
   }
   switch (ev.type) {
+    case "stream_event": {
+      // --include-partial-messages: a token delta, streamed as the model writes.
+      const d = ev.event?.delta;
+      return d?.type === "text_delta" && d.text ? { type: "delta", text: d.text } : { type: "other" };
+    }
     case "assistant": {
       const text = (ev.message?.content ?? [])
         .filter((c) => c?.type === "text" && c.text)
@@ -103,6 +110,8 @@ function decodeEvent(line: string): Event {
 class TurnSink {
   /** Set when a non-fatal throttle warning arrived during this turn. */
   warned = false;
+  /** Set once a delta arrived; the final whole `assistant` message then repeats it. */
+  streamed = false;
   private q: Array<{ v: string } | { err: Error } | { done: true }> = [];
   private waiter: (() => void) | null = null;
 
@@ -145,6 +154,10 @@ class ClaudeSubscription implements LlmAdapter {
   private active: TurnSink | null = null;
   private restarts = 0;
   private loggedOut = false;
+  /** True once a turn completed on the current process (CLI start + cold API call paid). */
+  private warmed = false;
+  /** In-flight warm-up ping; hint turns wait for it so its events never reach a hint. */
+  private warming: Promise<void> | null = null;
 
   constructor(cfg: SubscriptionConfig) {
     this.profileId = cfg.profileId;
@@ -152,16 +165,59 @@ class ClaudeSubscription implements LlmAdapter {
     this.restartLimit = cfg.restartLimit ?? 3;
   }
 
+  get warm(): boolean {
+    return this.warmed;
+  }
+
+  /** Spawn the process and run one discarded ping turn, so the first real hint
+   *  skips CLI start and the cold API call (design D7). Rejects if the ping fails. */
+  warmUp(): Promise<void> {
+    if (this.warmed) return Promise.resolve();
+    if (!this.warming) {
+      const s = this.send(WARMUP_REQUEST);
+      this.warming = (async () => {
+        for await (const _ of s.tokens) void _; // reply discarded
+      })().finally(() => (this.warming = null));
+    }
+    return this.warming;
+  }
+
   start(req: LlmRequest): StreamSession {
     if (this.loggedOut) return failSession(new AdapterError("claude CLI not logged in"));
+    if (!this.warming) return this.send(req);
+    // Defer behind the warm-up ping: one process serves one turn at a time.
     const sink = new TurnSink();
-    try {
-      this.ensureChild();
-    } catch (e) {
-      return failSession(new AdapterError(`cannot start subscription process: ${(e as Error).message}`));
+    let aborted = false;
+    const begin = (): void => {
+      if (aborted) sink.end();
+      else this.send(req, sink);
+    };
+    void this.warming.then(begin, begin);
+    return {
+      tokens: sink.stream(),
+      abort: () => {
+        aborted = true;
+        if (this.active === sink) this.active = null;
+      },
+      get warned() {
+        return sink.warned;
+      },
+    };
+  }
+
+  /** Write one turn to the warm process; events stream into `sink`. */
+  private send(req: LlmRequest, sink = new TurnSink()): StreamSession {
+    if (this.loggedOut) {
+      sink.fail(new AdapterError("claude CLI not logged in"));
+    } else {
+      try {
+        this.ensureChild();
+        this.active = sink;
+        this.child!.writeLine(encodeRequest(req));
+      } catch (e) {
+        sink.fail(new AdapterError(`cannot start subscription process: ${(e as Error).message}`));
+      }
     }
-    this.active = sink;
-    this.child!.writeLine(encodeRequest(req));
     return {
       tokens: sink.stream(),
       abort: () => {
@@ -197,8 +253,12 @@ class ClaudeSubscription implements LlmAdapter {
         }
         if (!this.active) continue;
         switch (ev.type) {
-          case "text":
+          case "delta":
+            this.active.streamed = true;
             this.active.push(ev.text);
+            break;
+          case "text":
+            if (!this.active.streamed) this.active.push(ev.text);
             break;
           case "warning":
             // Served, but the primary is near its limit: flag the turn so the
@@ -220,6 +280,7 @@ class ClaudeSubscription implements LlmAdapter {
           case "done": {
             const s = this.active;
             this.active = null;
+            this.warmed = true;
             s.end();
             break;
           }
@@ -231,8 +292,9 @@ class ClaudeSubscription implements LlmAdapter {
       this.active?.fail(new AdapterError(`subscription stream error: ${(e as Error).message}`));
       this.active = null;
     }
-    // Stream ended: the process exited.
+    // Stream ended: the process exited; a respawn starts cold.
     if (this.child === child) this.child = null;
+    this.warmed = false;
     if (this.active) {
       const s = this.active;
       this.active = null;
@@ -245,7 +307,12 @@ class ClaudeSubscription implements LlmAdapter {
   }
 }
 
-export function claudeSubscriptionAdapter(cfg: SubscriptionConfig): LlmAdapter & { dispose(): void } {
+/** Tiny warm-up turn: short reply, minimal quota. */
+const WARMUP_REQUEST: LlmRequest = { system: "", turns: [], question: "Reply with one word: ok" };
+
+export function claudeSubscriptionAdapter(
+  cfg: SubscriptionConfig,
+): LlmAdapter & { dispose(): void; warmUp(): Promise<void>; readonly warm: boolean } {
   return new ClaudeSubscription(cfg);
 }
 
@@ -269,7 +336,10 @@ export const SUBSCRIPTION_MODEL = "claude-sonnet-5-5";
 /** CLI args for a `-p` stream-json subscription turn, with the model forced. */
 export function subscriptionArgs(model: string = SUBSCRIPTION_MODEL, extraArgs: string[] = []): string[] {
   // --verbose is required by the CLI for `-p` with stream-json output.
-  const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"];
+  // --include-partial-messages streams token deltas; without it the CLI emits the
+  // whole message at completion, so first text waits for the full answer (~4 s).
+  const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+    "--include-partial-messages"];
   if (model) args.push("--model", model);
   return [...args, ...extraArgs];
 }

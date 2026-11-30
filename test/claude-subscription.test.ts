@@ -12,6 +12,10 @@ const REQ: LlmRequest = { system: "s", turns: [], question: "q?" };
 
 // Real `claude -p` stream-json event shapes (captured in spike 1.4).
 const assistantText = (text: string) => ({ type: "assistant", message: { content: [{ type: "text", text }] } });
+const textDelta = (text: string) => ({
+  type: "stream_event",
+  event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } },
+});
 const resultDone = () => ({ type: "result", subtype: "success", is_error: false, result: "ok" });
 
 // A fake `claude` CLI child whose output lines the test feeds by hand.
@@ -92,6 +96,9 @@ describe("subscriptionArgs (6.3)", () => {
       expect.arrayContaining(["--model", "claude-haiku-5-5", "--foo"]),
     );
   });
+  it("streams partial messages (token deltas)", () => {
+    expect(subscriptionArgs()).toContain("--include-partial-messages");
+  });
   it("omits --model when the model is empty (CLI default)", () => {
     expect(subscriptionArgs("")).not.toContain("--model");
   });
@@ -119,6 +126,18 @@ describe("claude-subscription adapter (6.3)", () => {
     expect(sp.count).toBe(1); // warm: one process
     const sent = JSON.parse(sp.children[0].writes[0]);
     expect(sent.message.content[0].text).toContain("q?");
+  });
+
+  it("streams deltas in order and drops the final whole message (6.14)", async () => {
+    const sp = spawner();
+    const a = claudeSubscriptionAdapter({ profileId: "sub", spawn: sp.spawn });
+    const s = a.start(REQ);
+    await flush();
+    sp.children[0].emit(textDelta("Hel"));
+    sp.children[0].emit(textDelta("lo"));
+    sp.children[0].emit(assistantText("Hello")); // the CLI repeats the full text at the end
+    sp.children[0].emit(resultDone());
+    expect(await collect(s.tokens)).toEqual(["Hel", "lo"]);
   });
 
   it("reuses the same warm process for a second turn", async () => {
@@ -217,5 +236,50 @@ describe("claude-subscription adapter (6.3)", () => {
     sp.children[1].emit(assistantText("back"));
     sp.children[1].emit(resultDone());
     expect(await collect(s2.tokens)).toEqual(["back"]);
+  });
+});
+
+describe("claude-subscription warm-up (6.15)", () => {
+  it("sends one ping turn, discards its reply, then reports warm", async () => {
+    const sp = spawner();
+    const a = claudeSubscriptionAdapter({ profileId: "sub", spawn: sp.spawn });
+    expect(a.warm).toBe(false);
+    const w = a.warmUp();
+    await flush();
+    expect(sp.children[0].writes).toHaveLength(1);
+    sp.children[0].emit(textDelta("ok"));
+    sp.children[0].emit(resultDone());
+    await w;
+    expect(a.warm).toBe(true);
+    await a.warmUp(); // already warm: no second ping
+    expect(sp.children[0].writes).toHaveLength(1);
+  });
+
+  it("a hint started during warm-up waits and never receives ping text", async () => {
+    const sp = spawner();
+    const a = claudeSubscriptionAdapter({ profileId: "sub", spawn: sp.spawn });
+    const w = a.warmUp();
+    const s = a.start(REQ);
+    await flush();
+    expect(sp.children[0].writes).toHaveLength(1); // hint not sent yet
+    sp.children[0].emit(textDelta("ok"));
+    sp.children[0].emit(resultDone());
+    await w;
+    await flush();
+    expect(sp.children[0].writes).toHaveLength(2);
+    expect(JSON.parse(sp.children[0].writes[1]).message.content[0].text).toContain("q?");
+    sp.children[0].emit(textDelta("hint"));
+    sp.children[0].emit(resultDone());
+    expect(await collect(s.tokens)).toEqual(["hint"]);
+  });
+
+  it("rejects when the ping hits a login error", async () => {
+    const sp = spawner();
+    const a = claudeSubscriptionAdapter({ profileId: "sub", spawn: sp.spawn });
+    const w = a.warmUp();
+    await flush();
+    sp.children[0].emit({ type: "result", is_error: true, result: "Not logged in · Please run /login" });
+    await expect(w).rejects.toThrow(AdapterError);
+    expect(a.warm).toBe(false);
   });
 });

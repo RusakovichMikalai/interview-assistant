@@ -49,6 +49,8 @@
 - [x] 6.11 Sticky-fallback turn logic (precedes hedging on the chain): slow threshold 5 s, abort threshold 10 s; first token < 10 s streams head fully, then bench if a warning was seen or TTFT > 5 s; no token by 10 s or an error -> same-turn failover + bench; verify: unit tests with fake adapters and clock for each branch
 - [x] 6.12 Surface `allowed_warning` from `claude-subscription` adapter to the Router as a non-fatal throttle signal (currently dropped as `{type:"other"}`); verify: test that a warning event benches the primary without aborting the turn
 - [x] 6.13 Build the Router from configured profiles at session start (currently `new Router` is never called); verify: test that a session constructs the Router with `[primary, fallback]`
+- [x] 6.14 `claude-subscription` streams deltas: add `--include-partial-messages`, decode `stream_event` text_delta, drop the final `assistant` text when deltas were seen this turn; verify: tests that deltas stream in order and the final message does not duplicate text
+- [x] 6.15 Warm-up before interview: adapter `warmUp()` spawns the process and runs one discarded ping turn; overlay notice "warm up the session" with a warm-up action until done; verify: adapter test that warmUp sends one turn and its text never reaches a hint, UI test that the notice shows before warm-up and hides after
 
 ## 7. Answer hints
 
