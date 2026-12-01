@@ -36,6 +36,14 @@ export function silentWarnings(channels: ChannelState[], floor = SILENCE_FLOOR):
     );
 }
 
+/** Bar width in percent on a dB scale: the silence floor (~-60 dBFS) is 0 %, full scale 100 %.
+ *  A linear RMS bar would leave speech at 5-30 % and room noise invisible. */
+export function meterPercent(level: number, floor = SILENCE_FLOOR): number {
+  if (level <= floor) return 0;
+  const floorDb = 20 * Math.log10(floor);
+  return Math.min(100, Math.round((1 - (20 * Math.log10(level)) / floorDb) * 100));
+}
+
 /** Paint a labelled level bar per channel. The bar width tracks the RMS level and
  *  `data-silent` flags a channel under the floor so styling can highlight it. */
 export function renderMeters(el: HTMLElement, channels: ChannelState[], floor = SILENCE_FLOOR): void {
@@ -54,7 +62,7 @@ export function renderMeters(el: HTMLElement, channels: ChannelState[], floor = 
       bar.className = "bar";
       const fill = document.createElement("div");
       fill.className = "fill";
-      fill.style.width = `${Math.min(100, Math.round(c.level * 100))}%`;
+      fill.style.width = `${meterPercent(c.level, floor)}%`;
       bar.append(fill);
 
       row.append(label, bar);

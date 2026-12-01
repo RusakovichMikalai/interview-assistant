@@ -68,6 +68,8 @@ export function recordPcm(source: string, fmt: PcmFormat = STT_FORMAT): Recorder
     `--rate=${fmt.rate}`,
     `--channels=${fmt.channels}`,
     "--raw",
+    // Small server buffer: data arrives every ~50 ms, not in multi-second blocks (meters, STT latency).
+    "--latency-msec=50",
   ]);
   return { proc, pcm: proc.stdout, stop: () => void proc.kill("SIGTERM") };
 }

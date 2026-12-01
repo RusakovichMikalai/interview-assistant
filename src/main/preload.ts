@@ -5,10 +5,10 @@ import { contextBridge, ipcRenderer } from "electron";
 // Runs in a sandboxed context, so the lists live inline (no local requires).
 // Keep in sync with the ipcMain.handle calls in index.ts and Window.app in the renderer.
 const INVOKE = new Set(["toggle-hide", "quit", "start-interview", "stop-interview", "settings-get", "settings-save",
-  "profiles-list", "profile-add", "profile-edit", "profile-delete", "profile-active", "profile-primary", "profile-move", "profile-test", "profiles-settled",
+  "profiles-list", "profile-add", "profile-edit", "profile-delete", "profile-active", "profile-primary", "profile-move", "profile-test", "profiles-settled", "levels",
   // Dev builds only: main registers no handler when packaged (11.7).
   "dev-question"]);
-const ON = new Set(["share-notice", "session-action", "notify", "protection", "warm-state", "hint", "transcript"]);
+const ON = new Set(["share-notice", "session-action", "notify", "protection", "warm-state", "hint", "transcript", "levels"]);
 
 // Both windows (hints, notification) share this preload and the same object.
 contextBridge.exposeInMainWorld("app", {

@@ -98,13 +98,13 @@ it("adds a profile with a key that never reaches the renderer", async () => {
   expect(readFileSync(join(userData, "settings.json"), "utf8")).not.toContain(KEY);
 });
 
-// Task 4.5: the pre-interview check must paint a level meter per channel and,
-// before any capture, warn that both channels are silent, naming the device.
+// Task 4.5: the pre-interview check paints a level meter per channel. Since 11.8 the
+// levels are live (the host's real audio), so a warning may clear; any shown names its device.
 it("paints the audio-check meters and silent-channel warnings", async () => {
   await tab(page, "audio");
   await expect.poll(() => page.locator("#precheck-meters .meter").count()).toBe(2);
-  expect(await page.locator("#precheck-warnings .warning").count()).toBe(2);
-  expect(await page.locator("#precheck-warnings").textContent()).toMatch(/System audio is not captured/);
+  for (const w of await page.locator("#precheck-warnings .warning").allTextContents())
+    expect(w).toMatch(/^(System audio is not captured on "default output"|Microphone is not capturing on "default microphone")$/);
 });
 
 it("saves a General setting through main", async () => {

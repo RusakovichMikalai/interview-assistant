@@ -18,6 +18,7 @@ import { realTimers } from "./llm/timers";
 import { InterviewSession, type WarmState } from "./session";
 import { HintPipeline } from "./hints/pipeline";
 import { LatencyLog } from "./hints/latency";
+import { startLevels } from "./capture/levels";
 
 // Entry for the Electron main process. Owns the hint window, the settings store
 // and the STT utility process. This is skeleton wiring; features land in later
@@ -44,6 +45,19 @@ let interviewWin: BrowserWindow | undefined;
 let session: InterviewSession | undefined;
 // Transcript turns -> hint stream into the interview window (11.7).
 let hints: HintPipeline | undefined;
+// Audio tab meters (11.8): the tab asks for levels while it is shown; capture runs only in Settings.
+let levelsWanted = false;
+let stopLevels: (() => void) | undefined;
+function syncLevels(): void {
+  const run = levelsWanted && shell.state === "settings" && process.platform === "linux" && !!settingsWin && !settingsWin.isDestroyed();
+  if (run && !stopLevels) {
+    const win = settingsWin!;
+    stopLevels = startLevels((c) => !win.isDestroyed() && win.webContents.send("levels", c));
+  } else if (!run && stopLevels) {
+    stopLevels();
+    stopLevels = undefined;
+  }
+}
 
 const webPreferences = () => ({ preload: path.join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false });
 
@@ -188,6 +202,7 @@ async function startInterview(): Promise<void> {
   const blocker = profiles.list().startBlocker;
   if (blocker) throw new Error(blocker);
   shell.state = "interview"; // set before the await: a second click returns above
+  syncLevels();
   let sess: InterviewSession;
   // The notice names the profile that takes the next turn: name and model (11.6).
   const warmState = (state: WarmState, head: string) => {
@@ -200,6 +215,7 @@ async function startInterview(): Promise<void> {
     });
   } catch (e) {
     shell.state = "settings";
+    syncLevels();
     throw e;
   }
   // Stopped while the keys were read: drop the session, raise nothing.
@@ -251,6 +267,7 @@ function stopInterview(): void {
   // Settings shows first, so closing the hint windows never leaves the app windowless.
   (settingsWin && !settingsWin.isDestroyed() ? settingsWin : (settingsWin = createSettingsWindow())).show();
   shell.state = "settings";
+  syncLevels();
   for (const w of [notifyWin, interviewWin, devWin]) if (w && !w.isDestroyed()) w.destroy();
   notifyWin = interviewWin = devWin = undefined;
 }
@@ -311,9 +328,15 @@ ipcMain.handle("profile-primary", shell.lockedInInterview((_e: unknown, id: stri
 // Dev-only question input (11.7): types an interviewer turn while STT (5.1) is not wired.
 // Packaged builds register no handler, so the call fails even if a page sends it.
 if (!app.isPackaged) ipcMain.handle("dev-question", (_e, text: string) => void hints?.turn({ role: "interviewer", text: String(text) }));
+// Audio tab meters (11.8): on while the tab is shown, off when it hides.
+ipcMain.handle("levels", (_e, on: boolean) => {
+  levelsWanted = on === true;
+  syncLevels();
+});
 ipcMain.handle("profile-move", shell.lockedInInterview((_e: unknown, id: string, by: number) => loaded().move(id, by)));
 
 app.on("will-quit", () => {
+  stopLevels?.();
   globalShortcut.unregisterAll();
   session?.dispose();
   barrier?.close();

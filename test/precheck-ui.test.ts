@@ -31,7 +31,7 @@ describe("pre-interview audio check UI (4.5)", () => {
     renderMeters(el, live);
     const rows = [...el.querySelectorAll(".meter")];
     expect(rows.map((r) => (r as HTMLElement).dataset.kind)).toEqual(["system", "mic"]);
-    expect(rows.map((r) => (r.querySelector(".fill") as HTMLElement).style.width)).toEqual(["30%", "12%"]);
+    expect(rows.map((r) => (r.querySelector(".fill") as HTMLElement).style.width)).toEqual(["83%", "69%"]);
   });
 
   it("flags a silent channel for styling", () => {

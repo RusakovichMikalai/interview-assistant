@@ -1,4 +1,4 @@
-// Audio tab: pre-interview check (task 4.5); live levels arrive with capture IPC (11.8).
+// Audio tab: pre-interview check (task 4.5) with live levels from main (task 11.8).
 import { renderMeters, renderWarnings, silentWarnings, type ChannelState } from "../precheck-ui.js";
 
 export const audioTab = {
@@ -10,12 +10,17 @@ export const audioTab = {
     const warnings = document.createElement("ul");
     warnings.id = "precheck-warnings";
     el.replaceChildren(meters, warnings);
-    // shortcut: placeholder channels at level 0 until capture IPC is wired (11.8). Zero is honest: nothing is captured yet.
-    const channels: ChannelState[] = [
-      { kind: "system", device: "default", level: 0 },
-      { kind: "mic", device: "default", level: 0 },
-    ];
-    renderMeters(meters, channels);
-    renderWarnings(warnings, silentWarnings(channels));
+    const paint = (channels: ChannelState[]) => {
+      renderMeters(meters, channels);
+      renderWarnings(warnings, silentWarnings(channels));
+    };
+    // Level 0 until the first tick: nothing is captured yet.
+    paint([
+      { kind: "system", device: "default output", level: 0 },
+      { kind: "mic", device: "default microphone", level: 0 },
+    ]);
+    window.app?.on("levels", paint);
+    // Capture runs only while the tab is on screen: a hidden panel stops the recorders in main.
+    new IntersectionObserver(([e]) => void window.app?.invoke("levels", e.isIntersecting)).observe(el);
   },
 };
