@@ -12,7 +12,8 @@ export type HotkeyAction =
   | "scroll-up"
   | "scroll-down"
   | "toggle-hide"
-  | "toggle-click-through";
+  | "toggle-click-through"
+  | "quit";
 
 export const HOTKEY_ACTIONS: readonly HotkeyAction[] = [
   "hint",
@@ -22,6 +23,7 @@ export const HOTKEY_ACTIONS: readonly HotkeyAction[] = [
   "scroll-down",
   "toggle-hide",
   "toggle-click-through",
+  "quit",
 ];
 
 export type HotkeyBindings = Record<HotkeyAction, string>;
@@ -34,6 +36,8 @@ export const DEFAULT_BINDINGS: HotkeyBindings = {
   "scroll-down": "CommandOrControl+Shift+Down",
   "toggle-hide": "CommandOrControl+Shift+H",
   "toggle-click-through": "CommandOrControl+Shift+T",
+  // Linux band (8.12): the pointer barrier keeps the mouse off the close button, so quit needs a key.
+  quit: "CommandOrControl+Shift+Q",
 };
 
 /** Reasons a binding map is unusable: an action with no accelerator, or two

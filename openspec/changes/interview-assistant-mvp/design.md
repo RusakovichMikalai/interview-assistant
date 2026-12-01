@@ -100,7 +100,9 @@ HR audio -> VAD -> partial STT --300 ms silence--> speculative LLM request
 - Linux only (X11; Linux MVP target is Linux Mint Cinnamon): there is no capture-exclusion API (`setContentProtection` is a no-op on X11), so the window is kept out of the shared area instead of being excluded from capture:
   - The user picks the monitor under the camera in settings. At session start the app runs `xrandr --setmonitor IA-SHARE <w>/<mmw>x<h-band>/<mmh>+<x>+<y+band> none`, a logical monitor that covers that monitor minus a top band (default 150 px). At session end, quit, or the next start after a crash it runs `xrandr --delmonitor IA-SHARE`.
   - The hint window sits in the band, about 500 px wide, centered under the camera, so the candidate's eyes stay near the lens while reading. Hints there keep the normal format and prompt (no band-specific shortening, answer quality comes first); what does not fit the band scrolls by hotkey.
-  - The candidate shares `IA-SHARE` (or the other monitor), never the band monitor. The hide hotkey hides the window instantly when the interviewer asks for a full-monitor share.
+  - The candidate shares `IA-SHARE` (or the other monitor), never the band monitor. The hint window stays visible in the band at all times (no hide).
+  - Pointer barrier: the share tool draws the real cursor, so a cursor that enters the band vanishes from the interviewer's view. During the interview an XFixes pointer barrier along the bottom edge of the band (band monitor width only) stops the cursor there, so it stays visible on the top edge of `IA-SHARE`. The main process creates it over its own X11 connection, speaking the raw protocol from Node (no external program, no native addon); X11 drops a barrier when its client disconnects, so closing that connection (band stop, quit, crash) removes it. The band is then mouse-free: every in-interview action, including quit, goes through global hotkeys.
+  - Later: a "Setup" mode with the band but without the barrier, for mouse work in the hint window (settings, profiles); not in this change's tasks yet.
   - Spike result (2026-12-01, user's machine: DisplayPort-0 left, HDMI-A-0 right with the camera): Chrome on Cinnamon X11 lists `IA-SHARE` as a separate screen and its share omits the band. Zoom and Teams desktop not checked yet.
   - Alternatives rejected: Wayland compositor rules (KDE "Hide from ScreenCast" is manual and not persistent; niri/Hyprland block-out shows a black box and needs a desktop switch), a second always-free physical monitor (needs extra hardware, eyes leave the camera).
 - Linux Wayland or no `xrandr`: no hiding; toggle disabled, HOST + VIEWER recommended.
@@ -117,6 +119,7 @@ HR audio -> VAD -> partial STT --300 ms silence--> speculative LLM request
 - [Linux: interviewer asks to share the whole monitor, which includes the band] -> Share the other physical monitor where possible. No panic-hide: the user wants the hints visible at all times, so the hide toggle does nothing in the band.
 - [Linux: a call client (Zoom, Teams desktop) may not list xrandr logical monitors] -> Check before relying on it; fall back to browser clients or HOST + VIEWER.
 - [Linux: leftover `IA-SHARE` after a crash confuses the share dialog] -> Remove it on the next start.
+- [Linux: the pointer barrier locks the mouse out of the band] -> Quit and all session actions have global hotkeys; mouse work waits for the later "Setup" mode.
 - [Corporate Wi-Fi isolates clients: no mDNS, no direct TCP] -> Direct cable between HOST and VIEWER; VIEWER-SOLO when no cable.
 - [Speaker echo mislabels roles] -> AEC with loopback reference; headphones recommended in pre-check.
 - [Hedging doubles API spend on slow periods] -> Accepted by user; prompt caching on backup.

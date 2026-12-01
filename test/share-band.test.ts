@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ShareBand, bandStrut, bandWindowBounds, reserveBand, strutArgs, parseMonitors, setMonitorArgs, shareNotice, type XrandrRun } from "../src/main/invisibility/share-band";
+import { ShareBand, bandBarriers, bandStrut, bandWindowBounds, reserveBand, strutArgs, parseMonitors, setMonitorArgs, shareNotice, type XrandrRun } from "../src/main/invisibility/share-band";
 import { normalizeSettings } from "../src/shared/settings";
 
 const TWO = `Monitors: 2
@@ -139,5 +139,17 @@ describe("band as a panel (8.10)", () => {
 
   it("reports a missing xprop instead of throwing", () => {
     expect(reserveBand(1, hdmi, 150, () => { throw new Error("ENOENT"); })).toBe(false);
+  });
+});
+
+describe("pointer barrier (8.12)", () => {
+  const hdmi = parseMonitors(TWO)[1];
+
+  it("blocks the band bottom edge upwards and both side edges inwards", () => {
+    expect(bandBarriers(hdmi, 150)).toEqual([
+      { x1: 1920, y1: 150, x2: 3840, y2: 150, directions: 2 },
+      { x1: 1920, y1: 0, x2: 1920, y2: 150, directions: 4 },
+      { x1: 3840, y1: 0, x2: 3840, y2: 150, directions: 1 },
+    ]);
   });
 });

@@ -59,4 +59,8 @@ describe("focus-free global hotkeys (8.3)", () => {
     expect(handlers["toggle-hide"]).toHaveBeenCalledOnce();
     expect(handlers.hint).not.toHaveBeenCalled();
   });
+
+  it("binds quit, since the band is out of mouse reach (8.12)", () => {
+    expect(DEFAULT_BINDINGS.quit).toBe("CommandOrControl+Shift+Q");
+  });
 });

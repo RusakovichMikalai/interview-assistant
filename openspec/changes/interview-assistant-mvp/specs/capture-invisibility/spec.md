@@ -23,6 +23,11 @@ Linux has no window capture-exclusion API, so on Linux (X11) the application SHA
 - The application SHALL tell the user to share `IA-SHARE` (or another monitor), never the monitor that holds the band.
 - The application SHALL create `IA-SHARE` when the session starts and SHALL remove it when the session ends, the app quits, or on the next start after a crash.
 - The hint window SHALL stay visible in the band at all times; the hide toggle and its global hotkey SHALL NOT hide it there. If the whole band monitor has to be shown, the user shares the other monitor instead.
+- During the interview the mouse cursor SHALL NOT enter the band: it SHALL stop at the bottom edge of the band and stay visible on the top edge of `IA-SHARE`. The barrier SHALL disappear with the band (session end, quit, crash). In-interview actions, including quit, SHALL be available by global hotkeys.
+
+#### Scenario: Cursor stops at the band
+- **WHEN** a session runs on Linux and the user moves the mouse up towards the band
+- **THEN** the cursor stops at the top edge of `IA-SHARE`, stays visible on the receiving side, and does not enter the band
 
 #### Scenario: Shared logical monitor on Linux
 - **WHEN** a session runs and the candidate shares `IA-SHARE` in a browser call (verified in Chrome on Cinnamon X11, 2026-12-01)
@@ -55,7 +60,7 @@ When hiding is on, the window SHALL be absent from the taskbar/dock and the wind
 - **THEN** mouse clicks pass to the window underneath
 
 ### Requirement: Focus-free control
-All in-session actions (request hint, switch fast/deep, scroll hints, toggle hiding, click-through) SHALL be available through global hotkeys that do not move focus away from the call application.
+All in-session actions (request hint, switch fast/deep, scroll hints, toggle hiding, click-through, quit) SHALL be available through global hotkeys that do not move focus away from the call application.
 
 #### Scenario: Hint by hotkey
 - **WHEN** the user presses the hint hotkey while the call window is focused

@@ -3,7 +3,8 @@ import * as path from "node:path";
 import { SettingsStore } from "./settings-store";
 import { applyContentProtection } from "./invisibility/protection";
 import { applyWindowFlags } from "./invisibility/window-flags";
-import { ShareBand, bandWindowBounds, reserveBand, shareNotice, type BandResult } from "./invisibility/share-band";
+import { ShareBand, bandBarriers, bandWindowBounds, reserveBand, shareNotice, type BandResult } from "./invisibility/share-band";
+import { holdBarriers, type BarrierHandle } from "./invisibility/x11-barrier";
 import { hostPlatform } from "./modes/availability";
 import { DEFAULT_BINDINGS, registerHotkeys, type HotkeyAction } from "./invisibility/hotkeys";
 import { CAPTURE_MARKER, captureShowsWindow } from "./invisibility/capture-probe";
@@ -15,6 +16,8 @@ import { CAPTURE_MARKER, captureShowsWindow } from "./invisibility/capture-probe
 let sttProc: UtilityProcess | null = null;
 // Linux-only capture-free band; started/stopped with the interview session (11.6).
 const shareBand = process.platform === "linux" ? new ShareBand() : null;
+// Pointer barrier (8.12): an X connection of its own, lives as long as the band.
+let barrier: BarrierHandle | undefined;
 
 function createWindow(band?: BandResult): BrowserWindow {
   // In the Linux band the window is frameless and pinned to the band bounds, so
@@ -101,6 +104,7 @@ function registerSessionHotkeys(win: BrowserWindow, inBand = false): void {
       vis.clickThrough = !vis.clickThrough;
       reapply();
     },
+    quit: () => app.quit(),
   });
   if (failed.length) console.warn(`hotkeys refused by OS (conflict): ${failed.join(", ")}`);
 }
@@ -119,6 +123,11 @@ app.whenReady().then(async () => {
   // shortcut: the band starts with the app in ALL-IN-ONE on Linux X11 until session start lands in main (11.6), which moves this there.
   const s = store.get();
   const band = shareBand && s.mode === "all-in-one" && hostPlatform() === "linux" ? shareBand.start(s.shareBand) : undefined;
+  if (band?.ok)
+    holdBarriers(bandBarriers(band.monitor, band.band), { onLost: (r) => console.warn(`pointer barrier lifted (${r}), the mouse can enter the band`) }).then(
+      (h) => (barrier = h),
+      (e: Error) => console.warn(`pointer barrier failed, the mouse can enter the band: ${e.message}`),
+    );
   registerSessionHotkeys(createWindow(band), band?.ok ?? false);
 
   app.on("activate", () => {
@@ -131,6 +140,7 @@ ipcMain.on("quit-app", () => app.quit());
 
 app.on("will-quit", () => {
   globalShortcut.unregisterAll();
+  barrier?.close();
   shareBand?.stop();
 });
 

@@ -74,6 +74,7 @@
 - [ ] 8.9 Linux only: check that Zoom and Teams desktop list `IA-SHARE`; verify: note with result
 - [x] 8.10 Linux only: band as a panel – hint window reserves the band as a top screen-edge strut (`_NET_WM_STRUT_PARTIAL` on the band monitor span) so maximized windows on that monitor start below the band and show whole in `IA-SHARE`; strut removed with the band; verify: unit test of the strut values, manual check that a maximized window starts under the band
 - [x] 8.11 Close button: a small "×" in the top-right corner of the hint window quits the app; quit removes `IA-SHARE` like any other quit (8.5); verify: manual check that the click closes the app and `xrandr --listactivemonitors` no longer lists `IA-SHARE`
+- [x] 8.12 Linux only: pointer barrier – during the interview an XFixes barrier along the bottom edge of the band (band monitor width) keeps the cursor out of the band, so it stays on the top edge of `IA-SHARE`; the main process holds it on its own X11 connection (raw protocol, no external program) and closing it (band stop, quit, crash) removes it; global quit hotkey since the close button is out of mouse reach; verify: unit test of the barrier coordinates, of the barrier requests against a fake X server and of the quit binding, manual check that the cursor stops at the band edge and shows in a Chrome share of `IA-SHARE`
 
 ## 9. Pairing (HOST / VIEWER)
 

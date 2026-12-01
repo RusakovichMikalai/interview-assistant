@@ -89,6 +89,29 @@ export function reserveBand(xid: number, mon: Monitor, band: number, run: XpropR
   }
 }
 
+/** One XFixes pointer barrier in root coordinates; `directions` is the XFixes mask of
+ *  motions the barrier lets through (PositiveX 1, PositiveY 2, NegativeX 4, NegativeY 8). */
+export interface Barrier {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  directions: number;
+}
+
+/** Barriers that keep the cursor out of the band (task 8.12): the bottom edge stops
+ *  upward motion, so the cursor rests on the top row of IA-SHARE; the side edges stop
+ *  entry from a neighbor monitor. Each barrier lets the cursor leave the band. */
+export function bandBarriers(mon: Monitor, band: number): Barrier[] {
+  const bottom = mon.y + band;
+  const right = mon.x + mon.width;
+  return [
+    { x1: mon.x, y1: bottom, x2: right, y2: bottom, directions: 2 },
+    { x1: mon.x, y1: mon.y, x2: mon.x, y2: bottom, directions: 4 },
+    { x1: right, y1: mon.y, x2: right, y2: bottom, directions: 1 },
+  ];
+}
+
 /** Notice payload for the renderer after the band was set up (or refused). */
 export type ShareNotice = { ok: true; share: string; avoid: string } | { ok: false; message: string };
 
