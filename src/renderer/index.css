@@ -11,3 +11,6 @@ body.settings button, body.settings select { font: inherit; }
 #tabs button:hover { color: #fff; }
 #tabs button[aria-selected="true"] { border-bottom-color: #6aa0ff; color: #fff; }
 #tab-panels label { display: block; margin: 0 0 10px; }
+.result[data-state="ok"] { color: #2e9d4f; }
+.result[data-state="error"] { color: #c0392b; }
+.start-warning { color: #b7791f; }

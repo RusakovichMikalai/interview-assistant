@@ -7,9 +7,11 @@ import {
   profileFromPreset,
   removeProfile,
   startBlocker,
+  startWarning,
   testProfile,
   updateProfile,
   type AdapterDeps,
+  type CheckState,
   type TestResult,
 } from "./llm/presets";
 
@@ -26,6 +28,8 @@ export interface ProfileRow {
   active: boolean;
   primary: boolean;
   hasKey: boolean;
+  /** Connection check (task 11.5c); absent before the first check. */
+  check?: CheckState;
 }
 
 export interface ProfileList {
@@ -33,6 +37,8 @@ export interface ProfileList {
   profiles: ProfileRow[];
   /** Why "Start interview" is disabled; absent when the chain can start. */
   startBlocker?: string;
+  /** Failed backups; shown under Start, never blocks it (task 11.5c). */
+  startWarning?: string;
 }
 
 export interface NewProfile {
@@ -51,15 +57,23 @@ export interface ProfileEdit {
 const TEST_REQUEST = { system: "Answer in one word.", turns: [], question: "ping" };
 
 export class Profiles {
+  /** In memory: every app start checks again. A dropped entry makes a running check's result stale. */
+  private readonly checks = new Map<string, CheckState>();
+  private readonly running = new Set<Promise<unknown>>();
+
   constructor(
     private readonly store: SettingsStore,
     private readonly secrets: SecretStore,
     private readonly deps: Omit<AdapterDeps, "apiKey"> = {},
   ) {}
 
+  /** Also starts the check of every active profile not checked yet (task 11.5c):
+   *  this covers app start, activation and a key or model change. */
   list(): ProfileList {
     const s = this.store.get();
-    const blocker = startBlocker(s);
+    for (const p of s.profiles) if (p.active && !this.checks.has(p.id)) void this.test(p.id);
+    const blocker = startBlocker(s, this.checks);
+    const warning = startWarning(s, this.checks);
     return {
       profiles: s.profiles.map((p) => ({
         id: p.id,
@@ -69,8 +83,10 @@ export class Profiles {
         active: p.active,
         primary: p.active && p.id === s.primaryProfileId,
         hasKey: !!p.keyRef,
+        ...(this.checks.has(p.id) ? { check: this.checks.get(p.id) } : {}),
       })),
       ...(blocker ? { startBlocker: blocker } : {}),
+      ...(warning ? { startWarning: warning } : {}),
     };
   }
 
@@ -96,6 +112,8 @@ export class Profiles {
       next.keyRef = p.keyRef ?? `profile-${p.id}`;
       await this.secrets.set(next.keyRef, key);
     }
+    // A new key or model checks the profile again.
+    if (key || (patch?.model !== undefined && (next.model ?? "") !== (p.model ?? ""))) this.checks.delete(id);
     return this.save({ profiles: updateProfile(this.store.get().profiles, id, next) });
   }
 
@@ -107,6 +125,7 @@ export class Profiles {
       primaryProfileId: s.primaryProfileId === id ? undefined : s.primaryProfileId,
     });
     if (p.keyRef) await this.secrets.delete(p.keyRef);
+    this.checks.delete(id);
     return list;
   }
 
@@ -116,6 +135,8 @@ export class Profiles {
     this.find(id);
     const s = this.store.get();
     const active = on === true;
+    // Turning a profile on checks it again.
+    if (!active) this.checks.delete(id);
     const primary = s.primaryProfileId;
     const nextPrimary = active
       ? primary && s.profiles.some((p) => p.id === primary && p.active) ? primary : id
@@ -140,12 +161,46 @@ export class Profiles {
     return this.save({ profiles: list });
   }
 
-  /** "Test" button: one short request, time to first token or the error text. */
+  /** "Test" button: check again now; the list comes back with the row "checking". */
+  check(id: string): ProfileList {
+    this.find(id);
+    void this.test(id);
+    return this.list();
+  }
+
+  /** The list once no check is running, for the renderer to repaint the results. */
+  async settled(): Promise<ProfileList> {
+    while (this.running.size) await Promise.all(this.running);
+    return this.list();
+  }
+
+  /** One short request, time to first token or the error text; recorded as the check state. */
   async test(id: string): Promise<TestResult> {
+    const mine: CheckState = { state: "checking" };
+    if (this.store.get().profiles.some((x) => x.id === id)) this.checks.set(id, mine);
+    const run = this.runTest(id);
+    this.running.add(run);
+    try {
+      const r = await run;
+      // Dropped or replaced meanwhile (edit, deactivate, a newer check): the result is stale.
+      if (this.checks.get(id) === mine) this.checks.set(id, r.ok ? { state: "ok", ttftMs: r.ttftMs } : { state: "error", error: r.error });
+      return r;
+    } finally {
+      this.running.delete(run);
+    }
+  }
+
+  private async runTest(id: string): Promise<TestResult> {
     try {
       const p = this.find(id);
       const apiKey = p.keyRef ? await this.secrets.get(p.keyRef) : undefined;
-      return await testProfile(adapterFromProfile(p, { ...this.deps, apiKey }), TEST_REQUEST);
+      const adapter = adapterFromProfile(p, { ...this.deps, apiKey });
+      try {
+        return await testProfile(adapter, TEST_REQUEST);
+      } finally {
+        // The subscription adapter keeps a warm `claude` process; a check must not leave it behind.
+        (adapter as { dispose?: () => void }).dispose?.();
+      }
     } catch (e) {
       return { ok: false, error: (e as Error).message };
     }

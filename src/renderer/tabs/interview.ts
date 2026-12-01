@@ -17,6 +17,10 @@ export const interviewTab = {
     const blocker = document.createElement("p");
     blocker.className = "start-blocker";
     blocker.setAttribute("role", "status");
+    // Task 11.5c: a backup that failed its check is named here; start stays allowed.
+    const warning = document.createElement("p");
+    warning.className = "start-warning";
+    warning.setAttribute("role", "status");
     const hint = document.createElement("p");
     hint.className = "muted";
     hint.textContent = "Stop the interview with Ctrl+Shift+E.";
@@ -24,11 +28,14 @@ export const interviewTab = {
     const last = document.createElement("div");
     last.className = "last-session muted";
     last.textContent = "No previous session.";
-    el.replaceChildren(start, blocker, hint, last);
+    el.replaceChildren(start, blocker, warning, hint, last);
 
     const apply = (l: ProfileList): void => {
       start.disabled = !!l.startBlocker;
       blocker.textContent = l.startBlocker ?? "";
+      warning.textContent = l.startWarning ?? "";
+      // Without the LLM tab open nobody else waits for the checks main started.
+      if (l.profiles.some((p) => p.check?.state === "checking")) void window.app?.invoke("profiles-settled").then(apply);
     };
     window.addEventListener(PROFILES_EVENT, (e) => apply((e as CustomEvent<ProfileList>).detail));
     void window.app?.invoke("profiles-list").then(apply);

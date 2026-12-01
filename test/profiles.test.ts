@@ -14,16 +14,27 @@ const enc: Encryptor = {
 };
 const KEY = "sk-very-secret-123";
 
+// Fake provider for the connection checks (11.5c): a URL containing a `failing` entry answers 401.
+let failing: string[] = [];
+const fetchImpl = (async (url: string | URL) =>
+  failing.some((f) => String(url).includes(f))
+    ? new Response("bad key", { status: 401 })
+    : new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: "pong" } }] })}\n\ndata: [DONE]\n\n`, {
+        headers: { "content-type": "text/event-stream" },
+      })) as typeof fetch;
+const noCheck = <T extends { check?: unknown }>({ check: _c, ...rest }: T) => rest;
+
 let dir: string;
 let open: () => Promise<{ profiles: Profiles; secrets: SecretStore }>;
 
 beforeEach(async () => {
+  failing = [];
   dir = await fs.mkdtemp(path.join(os.tmpdir(), "ia-profiles-"));
   open = async () => {
     const store = new SettingsStore(path.join(dir, "settings.json"));
     await store.load();
     const secrets = new SecretStore(path.join(dir, "secrets.json"), enc);
-    return { profiles: new Profiles(store, secrets), secrets };
+    return { profiles: new Profiles(store, secrets, { fetchImpl }), secrets };
   };
 });
 
@@ -91,7 +102,7 @@ describe("Profiles (11.5)", () => {
     // The first profile turned on becomes primary; later ones are backups.
     let l = await profiles.setActive(b.id, true);
     expect(l.profiles.map((x) => [x.active, x.primary])).toEqual([[false, false], [true, true], [false, false]]);
-    expect(l.startBlocker).toBeUndefined();
+    expect((await profiles.settled()).startBlocker).toBeUndefined();
     await profiles.setActive(c.id, true);
     l = await profiles.setPrimary(c.id);
     expect(l.profiles.map((x) => x.primary)).toEqual([false, false, true]);
@@ -102,8 +113,10 @@ describe("Profiles (11.5)", () => {
     expect(l.profiles.map((x) => x.id)).toEqual([c.id, a.id, b.id]);
     expect((await profiles.move(c.id, -1)).profiles.map((x) => x.id)).toEqual([c.id, a.id, b.id]);
 
-    const again = await open();
-    expect(again.profiles.list()).toEqual(l);
+    const again = await open(); // checks live in memory only
+    const restarted = again.profiles.list();
+    expect(restarted.profiles.map(noCheck)).toEqual(l.profiles.map(noCheck));
+    expect(restarted.profiles.filter((x) => x.active).map((x) => x.check)).toEqual([{ state: "checking" }, { state: "checking" }]);
 
     // Turning the primary off leaves no primary until one is picked.
     l = await again.profiles.setActive(c.id, false);
@@ -114,5 +127,43 @@ describe("Profiles (11.5)", () => {
   it("Test reports an error as text instead of throwing", async () => {
     const { profiles } = await open();
     expect(await profiles.test("missing")).toEqual({ ok: false, error: "unknown profile missing" });
+  });
+
+  it("checks active profiles, blocks on the primary, warns on a backup (11.5c)", async () => {
+    const { profiles } = await open();
+    const { profiles: [o] } = await profiles.add({ presetId: "ollama" });
+    const { profiles: [, d] } = await profiles.add({ presetId: "deepseek", apiKey: KEY });
+    expect(o.check).toBeUndefined(); // inactive profiles are not checked on their own
+
+    await profiles.setActive(o.id, true);
+    let l = await profiles.setActive(d.id, true);
+    expect(l.profiles[1].check).toEqual({ state: "checking" });
+    expect(profiles.check(o.id).startBlocker).toMatch(/Checking/);
+    l = await profiles.settled();
+    expect(l.profiles.map((x) => x.check?.state)).toEqual(["ok", "ok"]);
+    expect(l.startBlocker).toBeUndefined();
+    expect(JSON.stringify(l)).not.toContain(KEY);
+
+    // A key change checks again; the failed backup warns and stays in the chain.
+    failing = ["deepseek"];
+    l = await profiles.edit(d.id, { apiKey: "sk-bad" });
+    expect(l.profiles[1].check).toEqual({ state: "checking" });
+    l = await profiles.settled();
+    expect(l.profiles[1]).toMatchObject({ active: true, check: { state: "error" } });
+    expect(l.startBlocker).toBeUndefined();
+    expect(l.startWarning).toMatch(/DeepSeek/);
+    // A name change keeps the result.
+    expect((await profiles.edit(d.id, { name: "DS" })).profiles[1].check?.state).toBe("error");
+
+    // "Test" re-runs the primary's check; a failed primary blocks with the way out.
+    failing = ["11434"];
+    expect(profiles.check(o.id).profiles[0].check).toEqual({ state: "checking" });
+    l = await profiles.settled();
+    expect(l.startBlocker).toMatch(/failed the connection check.*Pick another primary model or fix the key/);
+
+    // Deactivating drops the result; activating checks again.
+    l = await profiles.setActive(d.id, false);
+    expect(l.profiles[1].check).toBeUndefined();
+    expect((await profiles.setActive(d.id, true)).profiles[1].check).toEqual({ state: "checking" });
   });
 });

@@ -30,6 +30,17 @@ Every active profile SHALL be checked automatically when it is activated, when t
 - **WHEN** a backup's check fails
 - **THEN** start stays allowed, a warning under "Start interview" names the backup, and the backup stays in the chain
 
+### Requirement: Model choice from the provider
+When a profile connects (added, key changed, or "Test"), the app SHALL ask the provider for its model list (`GET <base>/models`; Anthropic `GET /v1/models`) and offer it as choices in the model field; typing a model id by hand SHALL stay possible. The add row SHALL NOT ask for a model: it takes only the preset and the key. Right after "Add" the profile's model SHALL be set to the first id of the returned list (the preset model until the list arrives or when there is none). Later checks SHALL NOT change a chosen model. The Claude subscription profile has no model list and keeps a free text model field.
+
+#### Scenario: List loaded
+- **WHEN** a DeepSeek profile with a valid key connects
+- **THEN** the model field offers the ids the provider returned (for example `deepseek-flash`, `deepseek-v4-pro`) and the first of them is selected
+
+#### Scenario: Provider gives no list
+- **WHEN** the model list request fails or returns nothing
+- **THEN** the model field stays a free text field and the connection check result is unaffected
+
 ### Requirement: Secret storage
 API keys SHALL be stored only in the OS credential store and SHALL NOT appear in settings files, logs or exported diagnostics.
 

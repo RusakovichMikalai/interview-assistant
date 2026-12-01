@@ -18,13 +18,16 @@ export interface ProfileView {
   active?: boolean;
   /** Starts the chain; only an active profile can be primary. */
   primary?: boolean;
+  /** Connection check from main (task 11.5c). */
+  check?: CheckView;
 }
 
 /** User-facing preset choices for the "Add" dropdown (mirrors PRESETS ids/labels). */
 export const PRESET_CHOICES: readonly { id: string; label: string }[] = [
-  { id: "claude-haiku", label: "Claude Haiku" },
-  { id: "claude-sonnet", label: "Claude Sonnet" },
-  { id: "claude-opus", label: "Claude Opus" },
+  { id: "claude-subscription", label: "Claude subscription" },
+  { id: "claude-haiku", label: "Claude Haiku (API)" },
+  { id: "claude-sonnet", label: "Claude Sonnet (API)" },
+  { id: "claude-opus", label: "Claude Opus (API)" },
   { id: "deepseek", label: "DeepSeek" },
   { id: "groq", label: "Groq" },
   { id: "cerebras", label: "Cerebras" },
@@ -33,7 +36,10 @@ export const PRESET_CHOICES: readonly { id: string; label: string }[] = [
   { id: "custom", label: "Custom" },
 ];
 
-export type TestResultView = { ok: true; ttftMs: number } | { ok: false; error: string };
+/** Shown when the subscription preset is picked: it runs the user's own `claude` CLI. */
+export const SUBSCRIPTION_NOTICE = "Only for Claude Pro/Max subscription owners. Needs the \"claude\" program installed and signed in. No key needed.";
+
+export type CheckView = { state: "checking" } | { state: "ok"; ttftMs: number } | { state: "error"; error: string };
 
 export interface ProfileCallbacks {
   onEdit(id: string, patch: { name?: string; model?: string; apiKey?: string }): void;
@@ -70,11 +76,22 @@ export function renderAddRow(el: HTMLElement, onAdd: (input: AddInput) => void):
   add.type = "button";
   add.className = "add";
   add.textContent = "Add";
+  const notice = document.createElement("p");
+  notice.className = "preset-notice muted";
+  const sync = (): void => {
+    const sub = select.value === "claude-subscription";
+    notice.textContent = sub ? SUBSCRIPTION_NOTICE : "";
+    notice.hidden = !sub;
+    key.hidden = sub;
+    if (sub) key.value = "";
+  };
+  select.addEventListener("change", sync);
+  sync();
   add.addEventListener("click", () => {
-    onAdd({ presetId: select.value, model: model.value.trim(), apiKey: key.value.trim() });
+    onAdd({ presetId: select.value, model: model.value.trim(), apiKey: key.hidden ? "" : key.value.trim() });
     key.value = ""; // the key does not linger in the page
   });
-  el.replaceChildren(select, model, key, add);
+  el.replaceChildren(select, model, key, add, notice);
 }
 
 /** Paint one row per profile in chain order, each with move up/down buttons, an
@@ -139,6 +156,7 @@ export function renderProfileList(el: HTMLElement, profiles: ProfileView[], cb: 
       key.type = "password";
       key.autocomplete = "off";
       key.placeholder = p.hasKey ? "key saved, type to replace" : "API key";
+      key.hidden = p.type === "claude-subscription"; // signs in through the CLI, never a key
       key.addEventListener("change", () => {
         const value = key.value.trim();
         key.value = "";
@@ -153,6 +171,7 @@ export function renderProfileList(el: HTMLElement, profiles: ProfileView[], cb: 
 
       const result = document.createElement("span");
       result.className = "result";
+      paintCheck(result, p.check);
 
       const del = button("delete", "Delete", `Delete ${p.name}`, () => cb.onDelete(p.id));
 
@@ -162,10 +181,9 @@ export function renderProfileList(el: HTMLElement, profiles: ProfileView[], cb: 
   );
 }
 
-/** Show a profile's TTFT in ms, or the error text, in its row's result slot. */
-export function renderTestResult(row: HTMLElement, result: TestResultView): void {
-  const slot = row.querySelector<HTMLElement>(".result");
-  if (!slot) return;
-  slot.textContent = result.ok ? `${result.ttftMs} ms` : result.error;
-  slot.dataset.ok = String(result.ok);
+/** "checking…", a green "✓ checked" (TTFT in the tooltip) or the error text; empty before a check. */
+function paintCheck(slot: HTMLElement, check: CheckView | undefined): void {
+  slot.textContent = !check ? "" : check.state === "checking" ? "checking\u2026" : check.state === "ok" ? "\u2713 checked" : check.error;
+  slot.title = check?.state === "ok" ? `${check.ttftMs} ms to first token` : "";
+  if (check) slot.dataset.state = check.state;
 }

@@ -4,7 +4,7 @@ import {
   PRESET_CHOICES,
   renderAddRow,
   renderProfileList,
-  renderTestResult,
+  SUBSCRIPTION_NOTICE,
   type ProfileView,
 } from "../src/renderer/profiles-ui";
 
@@ -22,7 +22,9 @@ describe("profile CRUD UI (6.1)", () => {
     expect([...el.querySelectorAll("select.preset option")].map((o) => (o as HTMLOptionElement).value)).toEqual(
       PRESET_CHOICES.map((c) => c.id),
     );
-    (el.querySelector("select.preset") as HTMLSelectElement).value = "deepseek";
+    const select = el.querySelector("select.preset") as HTMLSelectElement;
+    select.value = "deepseek";
+    select.dispatchEvent(new Event("change"));
     (el.querySelector("input.model") as HTMLInputElement).value = "  deepseek-chat  ";
     const key = el.querySelector("input.key") as HTMLInputElement;
     expect(key.type).toBe("password");
@@ -111,15 +113,44 @@ describe("profile CRUD UI (6.1)", () => {
     expect(cb.onMove.mock.calls).toEqual([["b", -1], ["a", 1]]);
   });
 
-  it("shows the TTFT in ms on success and the error text on failure", () => {
+  it("shows checking, a green checked or the error text (11.5c)", () => {
     const el = document.createElement("div");
-    renderProfileList(el, profiles, { ...noop, onEdit() {}, onTest() {}, onDelete() {} });
-    const row = el.querySelector<HTMLElement>('.profile[data-id="a"]')!;
-    renderTestResult(row, { ok: true, ttftMs: 420 });
-    expect(row.querySelector(".result")?.textContent).toBe("420 ms");
-    expect(row.querySelector<HTMLElement>(".result")!.dataset.ok).toBe("true");
-    renderTestResult(row, { ok: false, error: "401 unauthorized" });
-    expect(row.querySelector(".result")?.textContent).toBe("401 unauthorized");
-    expect(row.querySelector<HTMLElement>(".result")!.dataset.ok).toBe("false");
+    const views: ProfileView[] = [
+      { ...profiles[0], check: { state: "checking" } },
+      { ...profiles[1], check: { state: "ok", ttftMs: 420 } },
+      { id: "c", name: "Bad", type: "openai-compatible", model: "m", check: { state: "error", error: "401 unauthorized" } },
+      { id: "d", name: "New", type: "openai-compatible", model: "m" },
+    ];
+    renderProfileList(el, views, { ...noop, onEdit() {}, onTest() {}, onDelete() {} });
+    const slots = [...el.querySelectorAll<HTMLElement>(".result")];
+    expect(slots.map((r) => r.textContent)).toEqual(["checking\u2026", "\u2713 checked", "401 unauthorized", ""]);
+    expect(slots.map((r) => r.dataset.state)).toEqual(["checking", "ok", "error", undefined]);
+    expect(slots[1].title).toBe("420 ms to first token");
+  });
+
+  it("marks the subscription owners-only and asks no key for it (11.5c)", () => {
+    const el = document.createElement("div");
+    const onAdd = vi.fn();
+    renderAddRow(el, onAdd);
+    const select = el.querySelector("select.preset") as HTMLSelectElement;
+    const key = el.querySelector("input.key") as HTMLInputElement;
+    const notice = el.querySelector(".preset-notice") as HTMLElement;
+    expect(PRESET_CHOICES.filter((c) => c.id.startsWith("claude-")).map((c) => c.label)).toEqual([
+      "Claude subscription", "Claude Haiku (API)", "Claude Sonnet (API)", "Claude Opus (API)",
+    ]);
+    select.value = "claude-subscription";
+    select.dispatchEvent(new Event("change"));
+    expect(notice.hidden).toBe(false);
+    expect(notice.textContent).toBe(SUBSCRIPTION_NOTICE);
+    expect(SUBSCRIPTION_NOTICE).toMatch(/Pro\/Max/);
+    expect(key.hidden).toBe(true);
+    (el.querySelector("button.add") as HTMLButtonElement).click();
+    expect(onAdd).toHaveBeenCalledWith({ presetId: "claude-subscription", model: "", apiKey: "" });
+    select.value = "deepseek";
+    select.dispatchEvent(new Event("change"));
+    expect([notice.hidden, key.hidden]).toEqual([true, false]);
+
+    renderProfileList(el, [{ id: "s", name: "Sub", type: "claude-subscription", model: "" }], { ...noop, onEdit() {}, onTest() {}, onDelete() {} });
+    expect(el.querySelector<HTMLInputElement>("input.key")!.hidden).toBe(true);
   });
 });

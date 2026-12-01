@@ -24,11 +24,14 @@ export interface ChildProc {
   kill(): void;
 }
 
-export type SpawnFn = () => ChildProc;
+/** `model` overrides the spawner's default model (the profile's model, task 11.5c). */
+export type SpawnFn = (model?: string) => ChildProc;
 
 export interface SubscriptionConfig {
   profileId: string;
   spawn: SpawnFn;
+  /** Passed to the CLI as --model; undefined keeps the spawner's default. */
+  model?: string;
   /** Max automatic respawns after an unexpected exit before giving up. */
   restartLimit?: number;
 }
@@ -153,6 +156,7 @@ class ClaudeSubscription implements LlmAdapter {
   readonly kind = "claude-subscription" as const;
   readonly profileId: string;
   private readonly spawn: SpawnFn;
+  private readonly model?: string;
   private readonly restartLimit: number;
   private child: ChildProc | null = null;
   private active: TurnSink | null = null;
@@ -166,6 +170,7 @@ class ClaudeSubscription implements LlmAdapter {
   constructor(cfg: SubscriptionConfig) {
     this.profileId = cfg.profileId;
     this.spawn = cfg.spawn;
+    this.model = cfg.model;
     this.restartLimit = cfg.restartLimit ?? 3;
   }
 
@@ -241,7 +246,7 @@ class ClaudeSubscription implements LlmAdapter {
 
   private ensureChild(): void {
     if (this.child) return;
-    this.child = this.spawn();
+    this.child = this.spawn(this.model);
     void this.pump(this.child);
   }
 
@@ -350,11 +355,11 @@ export function subscriptionArgs(model: string = SUBSCRIPTION_MODEL, extraArgs: 
 
 /** Real spawn: a warm `claude -p` stream-json process, API key dropped from env. */
 export function realClaudeSpawn(command = "claude", model = SUBSCRIPTION_MODEL, extraArgs: string[] = []): SpawnFn {
-  return () => {
+  return (m = model) => {
     // Lazy require keeps node:child_process out of the renderer/test import graph.
     const { spawn } = require("node:child_process") as typeof import("node:child_process");
     const { createInterface } = require("node:readline") as typeof import("node:readline");
-    const child = spawn(command, subscriptionArgs(model, extraArgs), { env: subscriptionEnv(), stdio: ["pipe", "pipe", "inherit"] });
+    const child = spawn(command, subscriptionArgs(m, extraArgs), { env: subscriptionEnv(), stdio: ["pipe", "pipe", "inherit"] });
     const rl = createInterface({ input: child.stdout });
     return {
       writeLine: (line) => void child.stdin.write(line + "\n"),

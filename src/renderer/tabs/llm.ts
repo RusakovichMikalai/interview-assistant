@@ -2,7 +2,7 @@
 // ordered into one chain with active flags and a primary (task 11.5b). Main
 // returns the profile list after every change; no call returns an API key.
 import type { ProfileList } from "../bridge.js";
-import { renderAddRow, renderProfileList, renderTestResult, type ProfileView } from "../profiles-ui.js";
+import { renderAddRow, renderProfileList, type ProfileView } from "../profiles-ui.js";
 import { PROFILES_EVENT } from "./interview.js";
 
 export const llmTab = {
@@ -26,7 +26,12 @@ export const llmTab = {
     const fail = (e: Error): void => {
       status.textContent = `Not saved: ${e.message}`;
     };
+    // Main starts connection checks on its own (task 11.5c); repaint once they finish.
     const show = (l: ProfileList): void => {
+      paint(l);
+      if (l.profiles.some((p) => p.check?.state === "checking")) void app.invoke("profiles-settled").then(show);
+    };
+    const paint = (l: ProfileList): void => {
       status.textContent = "";
       window.dispatchEvent(new CustomEvent(PROFILES_EVENT, { detail: l }));
       const views: ProfileView[] = l.profiles.map((p) => ({
@@ -37,6 +42,7 @@ export const llmTab = {
         hasKey: p.hasKey,
         active: p.active,
         primary: p.primary,
+        check: p.check,
       }));
       renderProfileList(list, views, {
         onEdit: (id, patch) => void app.invoke("profile-edit", id, patch).then(show, fail),
@@ -44,10 +50,7 @@ export const llmTab = {
         onActive: (id, on) => void app.invoke("profile-active", id, on).then(show, fail),
         onPrimary: (id) => void app.invoke("profile-primary", id).then(show, fail),
         onMove: (id, by) => void app.invoke("profile-move", id, by).then(show, fail),
-        onTest: (id) => {
-          const row = list.querySelector<HTMLElement>(`.profile[data-id="${CSS.escape(id)}"]`);
-          void app.invoke("profile-test", id).then((r) => row && renderTestResult(row, r));
-        },
+        onTest: (id) => void app.invoke("profile-test", id).then(show, fail),
       });
     };
     renderAddRow(addRow, (input) =>

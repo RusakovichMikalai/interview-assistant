@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   PRESETS,
   addProfile,
@@ -9,9 +9,12 @@ import {
   profileFromPreset,
   removeProfile,
   startBlocker,
+  startWarning,
   testProfile,
   updateProfile,
+  type CheckState,
 } from "../src/main/llm/presets";
+import { subscriptionArgs } from "../src/main/llm/adapters/claude-subscription";
 import { DEFAULT_SETTINGS, type LlmProfile, type Settings } from "../src/shared/settings";
 import { ManualTimers } from "../src/main/llm/timers";
 import type { LlmAdapter, StreamSession } from "../src/shared/llm";
@@ -47,7 +50,7 @@ function errAdapter(msg: string): LlmAdapter {
 describe("presets (6.1)", () => {
   it("offers the required providers", () => {
     const ids = PRESETS.map((p) => p.id);
-    expect(ids).toEqual(["claude-haiku", "claude-sonnet", "claude-opus", "deepseek", "groq", "cerebras", "openrouter", "ollama", "custom"]);
+    expect(ids).toEqual(["claude-subscription", "claude-haiku", "claude-sonnet", "claude-opus", "deepseek", "groq", "cerebras", "openrouter", "ollama", "custom"]);
   });
 
   it("seeds a DeepSeek profile with its base URL and an editable model", () => {
@@ -147,10 +150,30 @@ describe("single chain (11.5b)", () => {
     expect(chainIds(settings([prof("a", false)], "a"))).toEqual([]);
   });
 
-  it("names why the interview cannot start", () => {
+  it("names why the interview cannot start (11.5c: the primary must pass its check)", () => {
+    const ok: CheckState = { state: "ok", ttftMs: 100 };
+    const bad: CheckState = { state: "error", error: "401" };
     expect(startBlocker(settings([prof("a", true)]))).toMatch(/primary/);
-    expect(startBlocker(settings([prof("sub", true, "claude-subscription"), prof("b", false)], "sub"))).toMatch(/backup/);
-    expect(startBlocker(settings([prof("sub", true, "claude-subscription"), prof("b", true)], "sub"))).toBeUndefined();
-    expect(startBlocker(settings([prof("a", true)], "a"))).toBeUndefined();
+    // A lone subscription is enough once checked; no backup is required.
+    const sub = settings([prof("sub", true, "claude-subscription"), prof("b", false)], "sub");
+    expect(startBlocker(sub, new Map([["sub", ok]]))).toBeUndefined();
+    expect(startBlocker(sub)).toMatch(/Checking/);
+    expect(startBlocker(sub, new Map([["sub", { state: "checking" }]]))).toMatch(/Checking/);
+    expect(startBlocker(sub, new Map([["sub", bad]]))).toMatch(/"sub" failed the connection check: 401\. Pick another primary model or fix the key/);
+    // A failed backup warns but never blocks; inactive profiles are ignored.
+    const two = settings([prof("a", true), prof("b", true), prof("c", false)], "a");
+    const checks = new Map<string, CheckState>([["a", ok], ["b", bad], ["c", bad]]);
+    expect(startBlocker(two, checks)).toBeUndefined();
+    expect(startWarning(two, checks)).toBe("Backup failed the connection check: b");
+    expect(startWarning(two, new Map([["a", bad]]))).toBeUndefined();
+  });
+
+  it("passes the subscription profile's model to the CLI (11.5c)", () => {
+    const spawn = vi.fn(() => { throw new Error("stop"); });
+    const sub = profileFromPreset({ presetId: "claude-subscription", model: "claude-haiku-5-5" });
+    expect(sub).toMatchObject({ adapter: "claude-subscription", name: "Claude subscription", keyRef: undefined });
+    void testProfile(adapterFromProfile(sub, { spawn }), { system: "", turns: [], question: "q" }).catch(() => {});
+    expect(spawn).toHaveBeenCalledWith("claude-haiku-5-5");
+    expect(subscriptionArgs("claude-haiku-5-5")).toEqual(expect.arrayContaining(["--model", "claude-haiku-5-5"]));
   });
 });

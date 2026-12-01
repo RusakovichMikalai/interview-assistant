@@ -1,4 +1,5 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -18,6 +19,19 @@ const KEY = "sk-e2e-secret-4242";
 const rendererPayloads = (p: Page) =>
   p.evaluate(async () => JSON.stringify([await window.app!.invoke("profiles-list"), await window.app!.invoke("settings-get")]));
 
+// Task 11.5c: a fake Ollama (OpenAI-compatible SSE) on the preset's port, started
+// mid-test so the primary's connection check first fails, then passes.
+// shortcut: a real ollama on 11434 breaks the "fails first" step; switch to an editable base URL when profiles get one.
+let ollama: Server | undefined;
+const startFakeOllama = () =>
+  new Promise<void>((done, fail) => {
+    ollama = createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.end(`data: ${JSON.stringify({ choices: [{ delta: { content: "pong" } }] })}\n\ndata: [DONE]\n\n`);
+    });
+    ollama.once("error", fail).listen(11434, () => done()); // all interfaces: "localhost" may resolve to ::1
+  });
+
 let app: ElectronApplication;
 let page: Page; // the Settings window
 let hints: Page; // the Interview hint window
@@ -30,6 +44,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await app?.close();
+  ollama?.close();
   rmSync(userData, { recursive: true, force: true });
 });
 
@@ -54,10 +69,10 @@ it("opens in Settings with the Interview tab first", async () => {
 });
 
 // Task 6.1: the provider-profile CRUD UI must paint in the real window - the
-// preset dropdown (nine choices) and the "Add" control, now in the LLM tab.
+// preset dropdown (ten choices since the subscription preset, 11.5c) and the "Add" control, now in the LLM tab.
 it("paints the provider-profile add row with the preset choices", async () => {
   await tab(page, "llm");
-  await expect.poll(() => page.locator("#profiles-add select.preset option").count()).toBe(9);
+  await expect.poll(() => page.locator("#profiles-add select.preset option").count()).toBe(10);
   expect(await page.locator("#profiles-add button.add").textContent()).toBe("Add");
 });
 
@@ -128,6 +143,18 @@ it("disables Start with the reason until an active primary is chosen", async () 
   await rows(page).nth(1).locator("button.up").click();
   await expect.poll(() => rowNames(page)).toEqual(["Ollama (local)", "DeepSeek"]);
 
+  // Task 11.5c: nothing listens on 11434 yet, so the primary's check fails and blocks Start.
+  const result = rows(page).nth(0).locator(".result");
+  await expect.poll(() => result.getAttribute("data-state")).toBe("error");
+  await tab(page, "interview");
+  expect(await start.isDisabled()).toBe(true);
+  await expect.poll(() => page.locator(".start-blocker").textContent()).toMatch(/Pick another primary model or fix the key/);
+
+  // Test re-runs the check by hand; with the server up the row shows "checked".
+  await startFakeOllama();
+  await tab(page, "llm");
+  await rows(page).nth(0).locator("button.test").click();
+  await expect.poll(() => result.textContent()).toBe("\u2713 checked");
   await tab(page, "interview");
   await expect.poll(() => start.isDisabled()).toBe(false);
   expect(await page.locator(".start-blocker").textContent()).toBe("");
@@ -239,5 +266,8 @@ it("shows the saved profiles after a restart in order, with active and primary, 
   expect(await rows(page).nth(0).locator("input.primary").isChecked()).toBe(true);
   expect(await rows(page).nth(1).locator("input.active").isChecked()).toBe(false);
   expect(await rows(page).nth(1).locator("input.model").inputValue()).toBe("deepseek-chat");
+  // Checks live in memory: the restarted app checks the active primary again on its own.
+  await expect.poll(() => rows(page).nth(0).locator(".result").textContent()).toBe("\u2713 checked");
+  expect(await rows(page).nth(1).locator(".result").textContent()).toBe("");
   expect(await rendererPayloads(page)).not.toContain(KEY);
 });

@@ -1,7 +1,7 @@
 import type { LlmProfile, Settings } from "../../shared/settings";
 import type { LlmAdapter, LlmRequest } from "../../shared/llm";
 import { anthropicAdapter, openaiCompatibleAdapter } from "./adapters/http";
-import { claudeSubscriptionAdapter, type SpawnFn } from "./adapters/claude-subscription";
+import { claudeSubscriptionAdapter, SUBSCRIPTION_MODEL, type SpawnFn } from "./adapters/claude-subscription";
 import { Router } from "./router";
 import type { Timers } from "./timers";
 
@@ -24,9 +24,11 @@ export interface Preset {
 
 // Model defaults follow design D6. Ollama uses the local OpenAI-compatible endpoint.
 export const PRESETS: readonly Preset[] = [
-  { id: "claude-haiku", label: "Claude Haiku", adapter: "anthropic", model: "claude-haiku-5-5" },
-  { id: "claude-sonnet", label: "Claude Sonnet", adapter: "anthropic", model: "claude-sonnet-5-5" },
-  { id: "claude-opus", label: "Claude Opus", adapter: "anthropic", model: "claude-opus-5-5" },
+  // No key: runs the user's signed-in `claude` CLI (design D7), only for Pro/Max owners.
+  { id: "claude-subscription", label: "Claude subscription", adapter: "claude-subscription", model: SUBSCRIPTION_MODEL },
+  { id: "claude-haiku", label: "Claude Haiku (API)", adapter: "anthropic", model: "claude-haiku-5-5" },
+  { id: "claude-sonnet", label: "Claude Sonnet (API)", adapter: "anthropic", model: "claude-sonnet-5-5" },
+  { id: "claude-opus", label: "Claude Opus (API)", adapter: "anthropic", model: "claude-opus-5-5" },
   { id: "deepseek", label: "DeepSeek", adapter: "openai-compatible", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat" },
   { id: "groq", label: "Groq", adapter: "openai-compatible", baseUrl: "https://api.groq.com/openai/v1", model: "llama-3.3-70b-versatile" },
   { id: "cerebras", label: "Cerebras", adapter: "openai-compatible", baseUrl: "https://api.cerebras.ai/v1", model: "llama-3.3-70b" },
@@ -109,7 +111,7 @@ export function adapterFromProfile(p: LlmProfile, deps: AdapterDeps = {}): LlmAd
       return openaiCompatibleAdapter({ profileId: p.id, model: p.model ?? "", apiKey: deps.apiKey ?? "", baseUrl: p.baseUrl, fetchImpl: deps.fetchImpl });
     case "claude-subscription": {
       if (!deps.spawn) throw new Error("claude-subscription profile needs a spawn fn");
-      return claudeSubscriptionAdapter({ profileId: p.id, spawn: deps.spawn });
+      return claudeSubscriptionAdapter({ profileId: p.id, spawn: deps.spawn, model: p.model });
     }
     default: {
       const exhaustive: never = p.adapter;
@@ -127,15 +129,27 @@ export function chainIds(settings: Settings): string[] {
   return primary ? [primary.id, ...active.filter((p) => p !== primary).map((p) => p.id)] : [];
 }
 
-/** Why an interview cannot start with these settings, or undefined when it can. */
-export function startBlocker(settings: Settings): string | undefined {
+/** Connection check of one profile (task 11.5c); absent until a check starts. */
+export type CheckState = { state: "checking" } | { state: "ok"; ttftMs: number } | { state: "error"; error: string };
+
+/** Why an interview cannot start with these settings and checks, or undefined when it can. */
+export function startBlocker(settings: Settings, checks: ReadonlyMap<string, CheckState> = new Map()): string | undefined {
   const ids = chainIds(settings);
   if (ids.length === 0) return "Choose a primary model on the LLM tab";
-  const primary = settings.profiles.find((p) => p.id === ids[0]);
-  if (primary?.adapter === "claude-subscription" && ids.length < 2) {
-    return "A subscription primary needs at least one active backup model";
-  }
-  return undefined;
+  const check = checks.get(ids[0]);
+  if (check?.state === "ok") return undefined;
+  if (check?.state !== "error") return "Checking the connection to the primary model\u2026";
+  const name = settings.profiles.find((p) => p.id === ids[0])?.name ?? ids[0];
+  return `Primary model "${name}" failed the connection check: ${check.error}. Pick another primary model or fix the key on the LLM tab`;
+}
+
+/** Backups that failed their check; they stay in the chain, start is not blocked. */
+export function startWarning(settings: Settings, checks: ReadonlyMap<string, CheckState>): string | undefined {
+  const failed = chainIds(settings)
+    .slice(1)
+    .filter((id) => checks.get(id)?.state === "error")
+    .map((id) => settings.profiles.find((p) => p.id === id)?.name ?? id);
+  return failed.length ? `Backup failed the connection check: ${failed.join(", ")}` : undefined;
 }
 
 export function buildRouter(settings: Settings, timers: Timers, deps: AdapterDeps = {}): Router {

@@ -14,7 +14,6 @@ import { normalizeSettings, type Settings } from "../shared/settings";
 import { SecretStore, electronEncryptor } from "./secret-store";
 import { Profiles, type NewProfile, type ProfileEdit } from "./profiles";
 import { realClaudeSpawn } from "./llm/adapters/claude-subscription";
-import { startBlocker } from "./llm/presets";
 
 // Entry for the Electron main process. Owns the hint window, the settings store
 // and the STT utility process. This is skeleton wiring; features land in later
@@ -171,10 +170,10 @@ function startSttProcess(): void {
 // "Start interview" (app-shell spec): band, IA-SHARE, barrier and session hotkeys on Linux
 // ALL-IN-ONE, the capture-protected overlay elsewhere; the Settings window hides.
 function startInterview(): void {
-  if (shell.state === "interview" || !store) return;
+  if (shell.state === "interview" || !store || !profiles) return;
   const s = store.get();
-  // The renderer disables the button too; this guards a stray call (task 11.5b).
-  const blocker = startBlocker(s);
+  // The renderer disables the button too; this guards a stray call (tasks 11.5b, 11.5c).
+  const blocker = profiles.list().startBlocker;
   if (blocker) throw new Error(blocker);
   shell.state = "interview";
   const band = shareBand && s.mode === "all-in-one" && hostPlatform() === "linux" ? shareBand.start(s.shareBand) : undefined;
@@ -251,7 +250,8 @@ const loaded = (): Profiles => {
   return profiles;
 };
 ipcMain.handle("profiles-list", () => loaded().list());
-ipcMain.handle("profile-test", (_e, id: string) => loaded().test(id));
+ipcMain.handle("profile-test", (_e, id: string) => loaded().check(id));
+ipcMain.handle("profiles-settled", () => loaded().settled());
 ipcMain.handle("profile-add", shell.lockedInInterview((_e: unknown, input: NewProfile) => loaded().add(input)));
 ipcMain.handle("profile-edit", shell.lockedInInterview((_e: unknown, id: string, patch: ProfileEdit) => loaded().edit(id, patch)));
 ipcMain.handle("profile-delete", shell.lockedInInterview((_e: unknown, id: string) => loaded().remove(id)));

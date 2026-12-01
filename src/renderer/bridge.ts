@@ -3,7 +3,7 @@
 import type { ContentProtection } from "./protection-badge.js";
 import type { NotifyMessage } from "./notify.js";
 import type { ShareNotice } from "./share-notice.js";
-import type { TestResultView } from "./profiles-ui.js";
+import type { CheckView } from "./profiles-ui.js";
 
 /** General-tab settings (task 11.10); restates the fields of shared/settings.ts. */
 export type UsageMode = "all-in-one" | "host" | "viewer" | "viewer-solo";
@@ -22,11 +22,15 @@ export interface ProfileRow {
   active: boolean;
   primary: boolean;
   hasKey: boolean;
+  /** Connection check (task 11.5c); absent before the first check. */
+  check?: CheckView;
 }
 export interface ProfileList {
   profiles: ProfileRow[];
   /** Why "Start interview" is disabled; absent when the chain can start (task 11.5b). */
   startBlocker?: string;
+  /** Failed backups; shown under Start, never blocks it (task 11.5c). */
+  startWarning?: string;
 }
 export interface NewProfile {
   presetId: string;
@@ -45,7 +49,10 @@ export type InvokeMap = {
   // Rejected by main while in Interview (app-shell spec).
   "settings-save": [[Partial<GeneralSettings>], GeneralSettings];
   "profiles-list": [[], ProfileList];
-  "profile-test": [[string], TestResultView];
+  // Starts a check and returns at once with the row "checking" (task 11.5c).
+  "profile-test": [[string], ProfileList];
+  /** Resolves once no check is running. */
+  "profiles-settled": [[], ProfileList];
   // Profile changes are rejected in Interview too.
   "profile-add": [[NewProfile], ProfileList];
   "profile-edit": [[string, { name?: string; model?: string; apiKey?: string }], ProfileList];
