@@ -38,6 +38,16 @@ describe("prompt assembly (7.1)", () => {
 
 // --- 7.2 trigger modes + NONE ---
 
+describe("band does not change the hint (8.7)", () => {
+  it("builds the request from context, language and turns only, with the normal bullet format", () => {
+    // No band input exists: arity guards against a band-specific (shortened) variant creeping in.
+    expect(assembleRequest.length).toBe(4);
+    expect(systemPrompt.length).toBe(1);
+    expect(assembleRequest({}, "en", [], "Why us?").system).toBe(systemPrompt("en"));
+    expect(systemPrompt("en")).toContain("3 to 5 short bullet points");
+  });
+});
+
 describe("trigger modes (7.2)", () => {
   function setup(mode: TriggerMode) {
     const calls: { reason: string; q: string }[] = [];

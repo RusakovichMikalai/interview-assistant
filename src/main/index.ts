@@ -44,7 +44,8 @@ function createWindow(band?: BandResult): BrowserWindow {
   if (band?.ok && !reserveBand(win.getNativeWindowHandle().readUInt32LE(0), band.monitor, band.band))
     console.warn("xprop failed: maximized windows will cover the band area");
   // Transparent window needs an opaque page, otherwise the hint text floats over whatever is behind.
-  if (inBand) win.webContents.on("did-finish-load", () => void win.webContents.insertCSS("html { background: #fff; }"));
+  // Larger font (8.7): the band is read at a glance under the camera.
+  if (inBand) win.webContents.on("did-finish-load", () => void win.webContents.insertCSS("html { background: #fff; } body { font-size: 16px; line-height: 1.35; }"));
   if (band) win.webContents.once("did-finish-load", () => win.webContents.send("share-notice", shareNotice(band)));
   if (band?.ok) win.webContents.once("did-finish-load", () => void bandSelfCheck(win, band.monitor.width, band.monitor.height - band.band));
   return win;

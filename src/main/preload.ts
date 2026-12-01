@@ -9,4 +9,6 @@ contextBridge.exposeInMainWorld("app", {
   // shortcut: one fixed channel; folds into the allowlisted invoke/on bridge in 11.4.
   onShareNotice: (cb: (notice: unknown) => void) => ipcRenderer.on("share-notice", (_e, n) => cb(n)),
   quit: () => ipcRenderer.send("quit-app"),
+  // shortcut: same fixed-channel form as onShareNotice; folds into the 11.4 bridge.
+  onSessionAction: (cb: (action: string) => void) => ipcRenderer.on("session-action", (_e, a) => cb(a)),
 });

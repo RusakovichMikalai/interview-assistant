@@ -7,7 +7,7 @@ import { renderMeters, renderWarnings, silentWarnings, type ChannelState } from 
 
 declare global {
   interface Window {
-    app?: { version: string; platform?: string; onShareNotice?: (cb: (n: ShareNotice) => void) => void; quit?: () => void };
+    app?: { version: string; platform?: string; onShareNotice?: (cb: (n: ShareNotice) => void) => void; quit?: () => void; onSessionAction?: (cb: (action: string) => void) => void };
   }
 }
 
@@ -69,5 +69,14 @@ if (notice) window.app?.onShareNotice?.((n) => renderShareNotice(notice, n));
 
 // Task 8.11: the dock-type band window has no title bar, so quit lives here.
 document.getElementById("quit")?.addEventListener("click", () => window.app?.quit?.());
+
+// Task 8.7: scroll hotkeys page through whatever does not fit (the band is only ~150 px tall).
+// Other session actions reach the hint pipeline in 11.7.
+window.app?.onSessionAction?.((a) => {
+  const el = document.scrollingElement;
+  // Instant, not smooth: the band window never has focus and the smooth animation does not run there.
+  if (el && (a === "scroll-up" || a === "scroll-down"))
+    el.scrollTop += (a === "scroll-up" ? -0.4 : 0.4) * window.innerHeight;
+});
 
 export {};
