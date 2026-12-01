@@ -137,3 +137,27 @@ export function openaiCompatibleAdapter(cfg: HttpAdapterConfig): LlmAdapter {
     },
   };
 }
+
+/** Model ids the provider offers (task 11.5d): OpenAI-compatible `GET <base>/models`,
+ *  Anthropic `GET /v1/models`; both answer `{ data: [{ id }] }`. Throws on a failed request. */
+export async function listModels(
+  kind: "anthropic" | "openai-compatible",
+  cfg: Pick<HttpAdapterConfig, "apiKey" | "baseUrl" | "fetchImpl">,
+): Promise<string[]> {
+  const fetchImpl = cfg.fetchImpl ?? fetch;
+  const url =
+    kind === "anthropic"
+      ? `${cfg.baseUrl ?? "https://api.anthropic.com"}/v1/models?limit=1000`
+      : `${(cfg.baseUrl || "https://api.openai.com/v1").replace(/\/+$/, "").replace(/\/chat\/completions$/, "")}/models`;
+  const headers: Record<string, string> =
+    kind === "anthropic" ? { "x-api-key": cfg.apiKey, "anthropic-version": "2023-06-01" } : { authorization: `Bearer ${cfg.apiKey}` };
+  const res = await fetchImpl(url, { headers, signal: AbortSignal.timeout(10_000) });
+  if (!res.ok) throw new Error(`models list ${res.status}`);
+  return parseModelIds(await res.json());
+}
+
+export function parseModelIds(body: unknown): string[] {
+  const data = (body as { data?: unknown } | null)?.data;
+  if (!Array.isArray(data)) return [];
+  return [...new Set(data.map((m) => (m as { id?: unknown } | null)?.id).filter((id): id is string => typeof id === "string" && id !== ""))];
+}

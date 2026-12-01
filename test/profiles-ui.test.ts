@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import {
+  OTHER_MODEL,
   PRESET_CHOICES,
   renderAddRow,
   renderProfileList,
@@ -15,7 +16,7 @@ const profiles: ProfileView[] = [
 const noop = { onActive() {}, onPrimary() {}, onMove() {} };
 
 describe("profile CRUD UI (6.1)", () => {
-  it("offers the preset choices in the add dropdown and reports the chosen preset + model", () => {
+  it("offers the preset choices in the add dropdown and reports the chosen preset + key, no model (11.5d)", () => {
     const el = document.createElement("div");
     const onAdd = vi.fn();
     renderAddRow(el, onAdd);
@@ -25,13 +26,13 @@ describe("profile CRUD UI (6.1)", () => {
     const select = el.querySelector("select.preset") as HTMLSelectElement;
     select.value = "deepseek";
     select.dispatchEvent(new Event("change"));
-    (el.querySelector("input.model") as HTMLInputElement).value = "  deepseek-chat  ";
+    expect(el.querySelector(".model")).toBeNull();
     const key = el.querySelector("input.key") as HTMLInputElement;
     expect(key.type).toBe("password");
     key.value = " sk-1 ";
     (el.querySelector("button.add") as HTMLButtonElement).click();
     // trimmed; the key field is cleared after Add
-    expect(onAdd).toHaveBeenCalledWith({ presetId: "deepseek", model: "deepseek-chat", apiKey: "sk-1" });
+    expect(onAdd).toHaveBeenCalledWith({ presetId: "deepseek", apiKey: "sk-1" });
     expect(key.value).toBe("");
   });
 
@@ -48,18 +49,10 @@ describe("profile CRUD UI (6.1)", () => {
     ]);
   });
 
-  it("sends a typed replacement key once and clears the field; empty sends nothing", () => {
+  it("has no key field on a saved profile (11.5f)", () => {
     const el = document.createElement("div");
-    const onEdit = vi.fn();
-    renderProfileList(el, [{ ...profiles[0], hasKey: true }, profiles[1]], { ...noop, onEdit, onTest() {}, onDelete() {} });
-    const [k1, k2] = [...el.querySelectorAll("input.key")] as HTMLInputElement[];
-    expect([k1.type, k1.placeholder, k2.placeholder]).toEqual(["password", "key saved, type to replace", "API key"]);
-    k1.value = " sk-2 ";
-    k1.dispatchEvent(new Event("change"));
-    expect(onEdit).toHaveBeenCalledWith("a", { apiKey: "sk-2" });
-    expect(k1.value).toBe("");
-    k2.dispatchEvent(new Event("change"));
-    expect(onEdit).toHaveBeenCalledTimes(1);
+    renderProfileList(el, profiles, { ...noop, onEdit() {}, onTest() {}, onDelete() {} });
+    expect(el.querySelector("input.key")).toBeNull();
   });
 
   it("reports an inline name or model edit for the right profile", () => {
@@ -145,12 +138,32 @@ describe("profile CRUD UI (6.1)", () => {
     expect(SUBSCRIPTION_NOTICE).toMatch(/Pro\/Max/);
     expect(key.hidden).toBe(true);
     (el.querySelector("button.add") as HTMLButtonElement).click();
-    expect(onAdd).toHaveBeenCalledWith({ presetId: "claude-subscription", model: "", apiKey: "" });
+    expect(onAdd).toHaveBeenCalledWith({ presetId: "claude-subscription", apiKey: "" });
     select.value = "deepseek";
     select.dispatchEvent(new Event("change"));
     expect([notice.hidden, key.hidden]).toEqual([true, false]);
+  });
 
-    renderProfileList(el, [{ id: "s", name: "Sub", type: "claude-subscription", model: "" }], { ...noop, onEdit() {}, onTest() {}, onDelete() {} });
-    expect(el.querySelector<HTMLInputElement>("input.key")!.hidden).toBe(true);
+  it("offers the provider's models with the current one selected; Other switches to free text (11.5d)", () => {
+    const el = document.createElement("div");
+    const onEdit = vi.fn();
+    renderProfileList(el, [{ id: "d", name: "DS", type: "openai-compatible", model: "deepseek-chat", models: ["deepseek-flash", "deepseek-v4-pro"] }], {
+      ...noop, onEdit, onTest() {}, onDelete() {},
+    });
+    const select = el.querySelector("select.model") as HTMLSelectElement;
+    expect([...select.options].map((o) => o.value)).toEqual(["deepseek-chat", "deepseek-flash", "deepseek-v4-pro", OTHER_MODEL]);
+    expect(select.value).toBe("deepseek-chat");
+    select.value = "deepseek-v4-pro";
+    select.dispatchEvent(new Event("change"));
+    expect(onEdit).toHaveBeenCalledWith("d", { model: "deepseek-v4-pro" });
+
+    select.value = OTHER_MODEL;
+    select.dispatchEvent(new Event("change"));
+    const input = el.querySelector("input.model") as HTMLInputElement;
+    expect([el.querySelector("select.model"), input.value]).toEqual([null, ""]);
+    input.value = "my-model";
+    input.dispatchEvent(new Event("change"));
+    expect(onEdit).toHaveBeenLastCalledWith("d", { model: "my-model" });
+    expect(onEdit).toHaveBeenCalledTimes(2);
   });
 });

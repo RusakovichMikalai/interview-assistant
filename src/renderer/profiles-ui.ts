@@ -12,15 +12,18 @@ export interface ProfileView {
   /** Provider type label, e.g. "anthropic" / "openai-compatible". */
   type: string;
   model: string;
-  /** A key is stored in main; the key itself never reaches the renderer. */
-  hasKey?: boolean;
   /** In the next interview's chain (task 11.5b). */
   active?: boolean;
   /** Starts the chain; only an active profile can be primary. */
   primary?: boolean;
   /** Connection check from main (task 11.5c). */
   check?: CheckView;
+  /** Model ids the provider listed (task 11.5d); absent means free text only. */
+  models?: string[];
 }
+
+/** The model choice value that switches the dropdown to a free text field. */
+export const OTHER_MODEL = "\u0000other";
 
 /** User-facing preset choices for the "Add" dropdown (mirrors PRESETS ids/labels). */
 export const PRESET_CHOICES: readonly { id: string; label: string }[] = [
@@ -42,7 +45,7 @@ export const SUBSCRIPTION_NOTICE = "Only for Claude Pro/Max subscription owners.
 export type CheckView = { state: "checking" } | { state: "ok"; ttftMs: number } | { state: "error"; error: string };
 
 export interface ProfileCallbacks {
-  onEdit(id: string, patch: { name?: string; model?: string; apiKey?: string }): void;
+  onEdit(id: string, patch: { name?: string; model?: string }): void;
   onTest(id: string): void;
   onDelete(id: string): void;
   onActive(id: string, on: boolean): void;
@@ -53,20 +56,15 @@ export interface ProfileCallbacks {
 
 export interface AddInput {
   presetId: string;
-  /** Empty string when the user leaves it to the preset default. */
-  model: string;
   /** Empty string when no key is entered (local Ollama). */
   apiKey: string;
 }
 
-/** Paint the "Add from preset" row (preset, model, API key) and wire it. */
+/** Paint the "Add from preset" row (preset, API key) and wire it. The model comes from the provider after Add. */
 export function renderAddRow(el: HTMLElement, onAdd: (input: AddInput) => void): void {
   const select = document.createElement("select");
   select.className = "preset";
   for (const c of PRESET_CHOICES) select.append(new Option(c.label, c.id));
-  const model = document.createElement("input");
-  model.className = "model";
-  model.placeholder = "model (optional)";
   const key = document.createElement("input");
   key.className = "key";
   key.type = "password";
@@ -88,10 +86,10 @@ export function renderAddRow(el: HTMLElement, onAdd: (input: AddInput) => void):
   select.addEventListener("change", sync);
   sync();
   add.addEventListener("click", () => {
-    onAdd({ presetId: select.value, model: model.value.trim(), apiKey: key.hidden ? "" : key.value.trim() });
+    onAdd({ presetId: select.value, apiKey: key.hidden ? "" : key.value.trim() });
     key.value = ""; // the key does not linger in the page
   });
-  el.replaceChildren(select, model, key, add, notice);
+  el.replaceChildren(select, key, add, notice);
 }
 
 /** Paint one row per profile in chain order, each with move up/down buttons, an
@@ -145,23 +143,7 @@ export function renderProfileList(el: HTMLElement, profiles: ProfileView[], cb: 
       type.className = "type";
       type.textContent = p.type;
 
-      const model = document.createElement("input");
-      model.className = "model";
-      model.value = p.model;
-      model.addEventListener("change", () => cb.onEdit(p.id, { model: model.value }));
-
-      // Replace-only key field: empty keeps the stored key, the typed one is cleared after sending.
-      const key = document.createElement("input");
-      key.className = "key";
-      key.type = "password";
-      key.autocomplete = "off";
-      key.placeholder = p.hasKey ? "key saved, type to replace" : "API key";
-      key.hidden = p.type === "claude-subscription"; // signs in through the CLI, never a key
-      key.addEventListener("change", () => {
-        const value = key.value.trim();
-        key.value = "";
-        if (value) cb.onEdit(p.id, { apiKey: value });
-      });
+      const model = modelField(p, (value) => cb.onEdit(p.id, { model: value }));
 
       const test = document.createElement("button");
       test.type = "button";
@@ -175,7 +157,7 @@ export function renderProfileList(el: HTMLElement, profiles: ProfileView[], cb: 
 
       const del = button("delete", "Delete", `Delete ${p.name}`, () => cb.onDelete(p.id));
 
-      row.append(up, down, active, primary, name, type, model, key, test, result, del);
+      row.append(up, down, active, primary, name, type, model, test, result, del);
       return row;
     }),
   );
@@ -186,4 +168,32 @@ function paintCheck(slot: HTMLElement, check: CheckView | undefined): void {
   slot.textContent = !check ? "" : check.state === "checking" ? "checking\u2026" : check.state === "ok" ? "\u2713 checked" : check.error;
   slot.title = check?.state === "ok" ? `${check.ttftMs} ms to first token` : "";
   if (check) slot.dataset.state = check.state;
+}
+
+/** Free text model field; with a provider list, a dropdown of its ids plus "Other…"
+ *  that swaps in the free text field (a datalist would hide every id but the current one). */
+function modelField(p: ProfileView, onChange: (model: string) => void): HTMLElement {
+  const text = (): HTMLInputElement => {
+    const input = document.createElement("input");
+    input.className = "model";
+    input.value = p.model;
+    input.addEventListener("change", () => onChange(input.value));
+    return input;
+  };
+  if (!p.models?.length) return text();
+  const select = document.createElement("select");
+  select.className = "model";
+  select.setAttribute("aria-label", `Model: ${p.name}`);
+  const ids = p.model && !p.models.includes(p.model) ? [p.model, ...p.models] : p.models;
+  for (const id of ids) select.append(new Option(id, id));
+  select.append(new Option("Other\u2026", OTHER_MODEL));
+  select.value = p.model;
+  select.addEventListener("change", () => {
+    if (select.value !== OTHER_MODEL) return onChange(select.value);
+    const input = text();
+    input.value = "";
+    select.replaceWith(input);
+    input.focus();
+  });
+  return select;
 }

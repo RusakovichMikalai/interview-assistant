@@ -21,9 +21,10 @@ export interface ProfileRow {
   model: string;
   active: boolean;
   primary: boolean;
-  hasKey: boolean;
   /** Connection check (task 11.5c); absent before the first check. */
   check?: CheckView;
+  /** Model ids the provider listed (task 11.5d). */
+  models?: string[];
 }
 export interface ProfileList {
   profiles: ProfileRow[];
@@ -31,10 +32,11 @@ export interface ProfileList {
   startBlocker?: string;
   /** Failed backups; shown under Start, never blocks it (task 11.5c). */
   startWarning?: string;
+  /** A check or model list request still runs; "profiles-settled" returns the final list. */
+  pending?: true;
 }
 export interface NewProfile {
   presetId: string;
-  model?: string;
   /** Goes to main's SecretStore; no call returns it. */
   apiKey?: string;
 }
@@ -55,7 +57,7 @@ export type InvokeMap = {
   "profiles-settled": [[], ProfileList];
   // Profile changes are rejected in Interview too.
   "profile-add": [[NewProfile], ProfileList];
-  "profile-edit": [[string, { name?: string; model?: string; apiKey?: string }], ProfileList];
+  "profile-edit": [[string, { name?: string; model?: string }], ProfileList];
   "profile-delete": [[string], ProfileList];
   "profile-active": [[string, boolean], ProfileList];
   "profile-primary": [[string], ProfileList];

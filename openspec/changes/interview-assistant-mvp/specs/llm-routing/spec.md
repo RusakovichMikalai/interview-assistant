@@ -5,7 +5,7 @@ Lets the user choose and change which language model generates hints, including 
 ## ADDED Requirements
 
 ### Requirement: Provider profiles
-The user SHALL be able to create, edit, test and delete provider profiles. A profile SHALL have a name, a provider type (Anthropic API, OpenAI-compatible API, or Claude subscription), a base URL where applicable, a model id and, for API types, an API key. Presets SHALL be offered for Claude API (Haiku, Sonnet, Opus, labelled "(API)"), Claude subscription, DeepSeek, Groq, Cerebras, OpenRouter, local Ollama and a custom endpoint. The Claude subscription preset SHALL say it is only for Claude Pro/Max owners, needs the `claude` program signed in and takes no key. The model id of a subscription profile SHALL be the model the CLI runs.
+The user SHALL be able to create, edit, test and delete provider profiles. A profile SHALL have a name, a provider type (Anthropic API, OpenAI-compatible API, or Claude subscription), a base URL where applicable, a model id and, for API types, an API key. Presets SHALL be offered for Claude API (Haiku, Sonnet, Opus, labelled "(API)"), Claude subscription, DeepSeek, Groq, Cerebras, OpenRouter, local Ollama and a custom endpoint. The Claude subscription preset SHALL say it is only for Claude Pro/Max owners, needs the `claude` program signed in and takes no key. The model id of a subscription profile SHALL be the model the CLI runs. A saved key SHALL NOT be editable; to change a key the user deletes the profile and adds it again.
 
 #### Scenario: DeepSeek preset
 - **WHEN** the user picks the DeepSeek preset and enters a key
@@ -16,7 +16,7 @@ The user SHALL be able to create, edit, test and delete provider profiles. A pro
 - **THEN** a notice says it is only for Claude Pro/Max owners, needs the `claude` program signed in, and no key field is required
 
 ### Requirement: Connection check
-Every active profile SHALL be checked automatically when it is activated, when the LLM tab opens, and when its key or model changes; the "Test" button SHALL re-run the check by hand. The row SHALL show "checking…" while it runs, a green check mark with "checked" on success, or the error text.
+Every active profile SHALL be checked automatically when it is activated, when the LLM tab opens, and when its model changes; the "Test" button SHALL re-run the check by hand. The row SHALL show "checking…" while it runs, a green check mark with "checked" on success, or the error text.
 
 #### Scenario: Check passes
 - **WHEN** an active profile answers the check
@@ -31,7 +31,7 @@ Every active profile SHALL be checked automatically when it is activated, when t
 - **THEN** start stays allowed, a warning under "Start interview" names the backup, and the backup stays in the chain
 
 ### Requirement: Model choice from the provider
-When a profile connects (added, key changed, or "Test"), the app SHALL ask the provider for its model list (`GET <base>/models`; Anthropic `GET /v1/models`) and offer it as choices in the model field; typing a model id by hand SHALL stay possible. The add row SHALL NOT ask for a model: it takes only the preset and the key. Right after "Add" the profile's model SHALL be set to the first id of the returned list (the preset model until the list arrives or when there is none). Later checks SHALL NOT change a chosen model. The Claude subscription profile has no model list and keeps a free text model field.
+When a profile connects (added or "Test"), the app SHALL ask the provider for its model list (`GET <base>/models`; Anthropic `GET /v1/models`) and offer it as choices in the model field; typing a model id by hand SHALL stay possible. The add row SHALL NOT ask for a model: it takes only the preset and the key. Right after "Add" the profile's model SHALL be set to the first id of the returned list (the preset model until the list arrives or when there is none). Later checks SHALL NOT change a chosen model. The Claude subscription profile has no model list and keeps a free text model field.
 
 #### Scenario: List loaded
 - **WHEN** a DeepSeek profile with a valid key connects
@@ -68,7 +68,7 @@ A separate setting "Use Claude subscription" SHALL route hints through the Claud
 - **THEN** the overlay shows a notice to warm up the session before the interview, with an action that runs the warm-up, and the notice clears once warm-up finishes
 
 ### Requirement: Model list and chain
-The LLM tab SHALL list every saved profile vertically in an order the user sets with move up/down controls. Each profile SHALL have an "active" checkbox. Exactly one active profile SHALL be marked primary. The chain of a session SHALL be the primary followed by the other active profiles in list order. Inactive profiles SHALL keep their settings and keys but SHALL NOT be used in a session. "Start interview" SHALL be disabled, with the reason shown, while no primary is set. When the subscription option is the primary, at least one active API profile SHALL follow it in the chain.
+The LLM tab SHALL list every saved profile vertically in an order the user sets with move up/down controls. Each profile SHALL have an "active" checkbox. Exactly one active profile SHALL be marked primary. When the user clears the "active" checkbox of the primary, the first active profile below it in the list SHALL become primary; with none below, the first active profile above it. With no other active profile, no primary is set. The chain of a session SHALL be the primary followed by the other active profiles in list order. Inactive profiles SHALL keep their settings and keys but SHALL NOT be used in a session. "Start interview" SHALL be disabled, with the reason shown, while no primary is set. When the subscription option is the primary, at least one active API profile SHALL follow it in the chain.
 
 #### Scenario: Chain follows list order
 - **WHEN** Claude is primary and DeepSeek and Groq are active in that list order
@@ -77,6 +77,10 @@ The LLM tab SHALL list every saved profile vertically in an order the user sets 
 #### Scenario: Inactive profile unused
 - **WHEN** a saved profile has its "active" checkbox cleared
 - **THEN** it keeps its key and settings and no session request goes to it
+
+#### Scenario: Primary turned off
+- **WHEN** Claude is primary, DeepSeek and Groq are active below it in that order, and the user clears Claude's "active" checkbox
+- **THEN** DeepSeek becomes primary without user action
 
 #### Scenario: No primary
 - **WHEN** no active profile is marked primary

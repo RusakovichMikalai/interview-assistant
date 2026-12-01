@@ -25,7 +25,11 @@ const rendererPayloads = (p: Page) =>
 let ollama: Server | undefined;
 const startFakeOllama = () =>
   new Promise<void>((done, fail) => {
-    ollama = createServer((_req, res) => {
+    ollama = createServer((req, res) => {
+      if (req.method === "GET" && req.url === "/v1/models") {
+        res.writeHead(200, { "content-type": "application/json" });
+        return void res.end(JSON.stringify({ object: "list", data: [{ id: "fake-small" }, { id: "fake-big" }] }));
+      }
       res.writeHead(200, { "content-type": "text/event-stream" });
       res.end(`data: ${JSON.stringify({ choices: [{ delta: { content: "pong" } }] })}\n\ndata: [DONE]\n\n`);
     });
@@ -90,14 +94,6 @@ it("adds a profile with a key that never reaches the renderer", async () => {
   expect(await rendererPayloads(page)).not.toContain(KEY);
   expect(await page.content()).not.toContain(KEY);
   expect(readFileSync(join(userData, "settings.json"), "utf8")).not.toContain(KEY);
-  // Replacing the key from the profile row: same one-way rule.
-  const rowKey = page.locator("#profiles-list .profile input.key");
-  await expect.poll(() => rowKey.getAttribute("placeholder")).toBe("key saved, type to replace");
-  await rowKey.fill(`${KEY}-2`);
-  await rowKey.press("Tab");
-  await expect.poll(() => rowKey.inputValue()).toBe("");
-  expect(await rendererPayloads(page)).not.toContain(KEY);
-  expect(readFileSync(join(userData, "settings.json"), "utf8")).not.toContain(KEY);
 });
 
 // Task 4.5: the pre-interview check must paint a level meter per channel and,
@@ -155,6 +151,10 @@ it("disables Start with the reason until an active primary is chosen", async () 
   await tab(page, "llm");
   await rows(page).nth(0).locator("button.test").click();
   await expect.poll(() => result.textContent()).toBe("\u2713 checked");
+  // Task 11.5d: the provider's models become choices; the chosen model stays.
+  const model = rows(page).nth(0).locator("select.model");
+  await expect.poll(() => model.locator("option").allTextContents()).toEqual(["llama3.1", "fake-small", "fake-big", "Other\u2026"]);
+  expect(await model.inputValue()).toBe("llama3.1");
   await tab(page, "interview");
   await expect.poll(() => start.isDisabled()).toBe(false);
   expect(await page.locator(".start-blocker").textContent()).toBe("");

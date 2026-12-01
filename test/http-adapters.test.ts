@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createServer, type Server } from "node:http";
-import { anthropicAdapter, openaiCompatibleAdapter } from "../src/main/llm/adapters/http";
+import { anthropicAdapter, listModels, openaiCompatibleAdapter, parseModelIds } from "../src/main/llm/adapters/http";
 import { AdapterError, LimitError, type LlmRequest } from "../src/shared/llm";
 
 const REQ: LlmRequest = {
@@ -106,5 +106,33 @@ describe("openai-compatible adapter (6.2)", () => {
       new Promise<string>((res) => setTimeout(() => res("hung"), 1000)),
     ]);
     expect(settled).toBe("settled");
+  });
+});
+
+describe("model list (11.5d)", () => {
+  it("reads ids from the OpenAI-compatible and the Anthropic shapes; anything else gives none", () => {
+    expect(parseModelIds({ object: "list", data: [{ id: "deepseek-flash", owned_by: "deepseek" }, { id: "deepseek-v4-pro" }] })).toEqual([
+      "deepseek-flash",
+      "deepseek-v4-pro",
+    ]);
+    expect(parseModelIds({ data: [{ type: "model", id: "claude-haiku-5-5", display_name: "Haiku" }, { id: "claude-haiku-5-5" }], has_more: false })).toEqual([
+      "claude-haiku-5-5",
+    ]);
+    expect([parseModelIds(null), parseModelIds({ models: [] }), parseModelIds({ data: [{ id: 3 }, null, {}] })]).toEqual([[], [], []]);
+  });
+
+  it("asks the right URL with the right auth and throws on a failed request", async () => {
+    const seen: [string, Record<string, string>][] = [];
+    const fetchImpl = (async (url: string | URL, init?: RequestInit) => {
+      seen.push([String(url), init?.headers as Record<string, string>]);
+      return String(url).includes("bad") ? new Response("no", { status: 401 }) : Response.json({ data: [{ id: "m1" }] });
+    }) as typeof fetch;
+    expect(await listModels("openai-compatible", { apiKey: "k", baseUrl: "https://api.deepseek.com/v1/", fetchImpl })).toEqual(["m1"]);
+    expect(await listModels("anthropic", { apiKey: "k", fetchImpl })).toEqual(["m1"]);
+    expect(seen).toEqual([
+      ["https://api.deepseek.com/v1/models", { authorization: "Bearer k" }],
+      ["https://api.anthropic.com/v1/models?limit=1000", { "x-api-key": "k", "anthropic-version": "2023-06-01" }],
+    ]);
+    await expect(listModels("openai-compatible", { apiKey: "k", baseUrl: "https://bad/v1", fetchImpl })).rejects.toThrow(/401/);
   });
 });

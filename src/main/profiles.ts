@@ -14,6 +14,7 @@ import {
   type CheckState,
   type TestResult,
 } from "./llm/presets";
+import { listModels } from "./llm/adapters/http";
 
 // Profile CRUD behind the renderer IPC (task 11.5). Profiles persist through
 // SettingsStore, API keys through SecretStore; nothing returned here carries a
@@ -27,9 +28,10 @@ export interface ProfileRow {
   model: string;
   active: boolean;
   primary: boolean;
-  hasKey: boolean;
   /** Connection check (task 11.5c); absent before the first check. */
   check?: CheckState;
+  /** Model ids the provider listed (task 11.5d); absent when there is no list. */
+  models?: string[];
 }
 
 export interface ProfileList {
@@ -39,19 +41,18 @@ export interface ProfileList {
   startBlocker?: string;
   /** Failed backups; shown under Start, never blocks it (task 11.5c). */
   startWarning?: string;
+  /** A check or a model list request is still running; `settled()` returns the final list. */
+  pending?: true;
 }
 
 export interface NewProfile {
   presetId: string;
-  model?: string;
   apiKey?: string;
 }
 
 export interface ProfileEdit {
   name?: string;
   model?: string;
-  /** New key; replaces the stored one. Empty keeps the stored key. */
-  apiKey?: string;
 }
 
 const TEST_REQUEST = { system: "Answer in one word.", turns: [], question: "ping" };
@@ -60,6 +61,10 @@ export class Profiles {
   /** In memory: every app start checks again. A dropped entry makes a running check's result stale. */
   private readonly checks = new Map<string, CheckState>();
   private readonly running = new Set<Promise<unknown>>();
+  /** Provider model lists, in memory like the checks (task 11.5d). */
+  private readonly models = new Map<string, string[]>();
+  /** Just added: the first listed model replaces the preset model once. */
+  private readonly pickFirst = new Set<string>();
 
   constructor(
     private readonly store: SettingsStore,
@@ -68,7 +73,7 @@ export class Profiles {
   ) {}
 
   /** Also starts the check of every active profile not checked yet (task 11.5c):
-   *  this covers app start, activation and a key or model change. */
+   *  this covers app start, activation and a model change. */
   list(): ProfileList {
     const s = this.store.get();
     for (const p of s.profiles) if (p.active && !this.checks.has(p.id)) void this.test(p.id);
@@ -82,24 +87,28 @@ export class Profiles {
         model: p.model ?? "",
         active: p.active,
         primary: p.active && p.id === s.primaryProfileId,
-        hasKey: !!p.keyRef,
         ...(this.checks.has(p.id) ? { check: this.checks.get(p.id) } : {}),
+        ...(this.models.has(p.id) ? { models: this.models.get(p.id) } : {}),
       })),
       ...(blocker ? { startBlocker: blocker } : {}),
       ...(warning ? { startWarning: warning } : {}),
+      ...(this.running.size ? { pending: true as const } : {}),
     };
   }
 
   async add(input: NewProfile): Promise<ProfileList> {
     // Renderer input is untrusted: presetId is checked by profileFromPreset.
-    const profile = profileFromPreset({ presetId: String(input?.presetId), model: str(input?.model) || undefined });
+    const profile = profileFromPreset({ presetId: String(input?.presetId) });
     const key = str(input.apiKey);
     if (key) {
       profile.keyRef = `profile-${profile.id}`;
       // Key first: a failed settings write leaves an orphan secret, never a dangling keyRef.
       await this.secrets.set(profile.keyRef, key);
     }
-    return this.save({ profiles: addProfile(this.store.get().profiles, profile) });
+    await this.save({ profiles: addProfile(this.store.get().profiles, profile) });
+    this.pickFirst.add(profile.id);
+    this.loadModels(profile.id);
+    return this.list();
   }
 
   async edit(id: string, patch: ProfileEdit): Promise<ProfileList> {
@@ -107,13 +116,10 @@ export class Profiles {
     const next: Partial<LlmProfile> = {};
     if (patch?.name !== undefined) next.name = str(patch.name) || p.name;
     if (patch?.model !== undefined) next.model = str(patch.model) || undefined;
-    const key = str(patch?.apiKey);
-    if (key) {
-      next.keyRef = p.keyRef ?? `profile-${p.id}`;
-      await this.secrets.set(next.keyRef, key);
-    }
-    // A new key or model checks the profile again.
-    if (key || (patch?.model !== undefined && (next.model ?? "") !== (p.model ?? ""))) this.checks.delete(id);
+    // A new model checks the profile again.
+    if ((patch?.model !== undefined && (next.model ?? "") !== (p.model ?? ""))) this.checks.delete(id);
+    // A model the user typed or picked wins over the first listed one.
+    if (patch?.model !== undefined) this.pickFirst.delete(id);
     return this.save({ profiles: updateProfile(this.store.get().profiles, id, next) });
   }
 
@@ -126,6 +132,8 @@ export class Profiles {
     });
     if (p.keyRef) await this.secrets.delete(p.keyRef);
     this.checks.delete(id);
+    this.models.delete(id);
+    this.pickFirst.delete(id);
     return list;
   }
 
@@ -138,9 +146,13 @@ export class Profiles {
     // Turning a profile on checks it again.
     if (!active) this.checks.delete(id);
     const primary = s.primaryProfileId;
+    const i = s.profiles.findIndex((p) => p.id === id);
+    // Turning the primary off hands the mark to the nearest active profile below, else above.
+    const heir = () =>
+      (s.profiles.slice(i + 1).find((p) => p.active) ?? s.profiles.slice(0, i).reverse().find((p) => p.active))?.id;
     const nextPrimary = active
       ? primary && s.profiles.some((p) => p.id === primary && p.active) ? primary : id
-      : primary === id ? undefined : primary;
+      : primary === id ? heir() : primary;
     return this.save({ profiles: updateProfile(s.profiles, id, { active }), primaryProfileId: nextPrimary });
   }
 
@@ -170,14 +182,19 @@ export class Profiles {
 
   /** The list once no check is running, for the renderer to repaint the results. */
   async settled(): Promise<ProfileList> {
-    while (this.running.size) await Promise.all(this.running);
-    return this.list();
+    // list() may start new checks (a model picked from the list), so wait for those too.
+    for (;;) {
+      while (this.running.size) await Promise.all(this.running);
+      const l = this.list();
+      if (!l.pending) return l;
+    }
   }
 
   /** One short request, time to first token or the error text; recorded as the check state. */
   async test(id: string): Promise<TestResult> {
     const mine: CheckState = { state: "checking" };
     if (this.store.get().profiles.some((x) => x.id === id)) this.checks.set(id, mine);
+    this.loadModels(id);
     const run = this.runTest(id);
     this.running.add(run);
     try {
@@ -204,6 +221,34 @@ export class Profiles {
     } catch (e) {
       return { ok: false, error: (e as Error).message };
     }
+  }
+
+  /** Fetch the provider's model ids in the background. A failed or empty list
+   *  drops the choices (free text stays) and never touches the check result. */
+  private loadModels(id: string): void {
+    const p = this.store.get().profiles.find((x) => x.id === id);
+    if (!p || p.adapter === "claude-subscription") return;
+    const adapter = p.adapter;
+    const run = (async () => {
+      try {
+        const apiKey = (p.keyRef ? await this.secrets.get(p.keyRef) : undefined) ?? "";
+        const ids = await listModels(adapter, { apiKey, baseUrl: p.baseUrl, fetchImpl: this.deps.fetchImpl });
+        if (!this.store.get().profiles.some((x) => x.id === id)) return;
+        if (!ids.length) throw new Error("empty model list");
+        this.models.set(id, ids);
+        const cur = this.find(id);
+        if (this.pickFirst.delete(id) && cur.model !== ids[0]) {
+          this.checks.delete(id); // the new model is checked again if active
+          await this.store.save({ ...this.store.get(), profiles: updateProfile(this.store.get().profiles, id, { model: ids[0] }) });
+        }
+      } catch {
+        this.models.delete(id);
+      } finally {
+        this.pickFirst.delete(id);
+      }
+    })();
+    this.running.add(run);
+    void run.finally(() => this.running.delete(run));
   }
 
   private find(id: string): LlmProfile {

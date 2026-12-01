@@ -26,10 +26,10 @@ export const llmTab = {
     const fail = (e: Error): void => {
       status.textContent = `Not saved: ${e.message}`;
     };
-    // Main starts connection checks on its own (task 11.5c); repaint once they finish.
+    // Main starts connection checks and model list requests on its own (tasks 11.5c, 11.5d); repaint once they finish.
     const show = (l: ProfileList): void => {
       paint(l);
-      if (l.profiles.some((p) => p.check?.state === "checking")) void app.invoke("profiles-settled").then(show);
+      if (l.pending) void app.invoke("profiles-settled").then(show);
     };
     const paint = (l: ProfileList): void => {
       status.textContent = "";
@@ -39,10 +39,10 @@ export const llmTab = {
         name: p.name,
         type: p.adapter,
         model: p.model,
-        hasKey: p.hasKey,
         active: p.active,
         primary: p.primary,
         check: p.check,
+        models: p.models,
       }));
       renderProfileList(list, views, {
         onEdit: (id, patch) => void app.invoke("profile-edit", id, patch).then(show, fail),
@@ -54,7 +54,7 @@ export const llmTab = {
       });
     };
     renderAddRow(addRow, (input) =>
-      void app.invoke("profile-add", { ...input, model: input.model || undefined, apiKey: input.apiKey || undefined }).then(show, fail),
+      void app.invoke("profile-add", { ...input, apiKey: input.apiKey || undefined }).then(show, fail),
     );
     void app.invoke("profiles-list").then(show);
   },

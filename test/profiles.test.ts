@@ -15,9 +15,14 @@ const enc: Encryptor = {
 const KEY = "sk-very-secret-123";
 
 // Fake provider for the connection checks (11.5c): a URL containing a `failing` entry answers 401.
+// `/models` answers `listed` (11.5d), or 404 while it is null.
 let failing: string[] = [];
+let listed: string[] | null = null;
+let listCalls: string[] = [];
 const fetchImpl = (async (url: string | URL) =>
-  failing.some((f) => String(url).includes(f))
+  String(url).endsWith("/models")
+    ? (listCalls.push(String(url)), listed ? Response.json({ data: listed.map((id) => ({ id })) }) : new Response("", { status: 404 }))
+    : failing.some((f) => String(url).includes(f))
     ? new Response("bad key", { status: 401 })
     : new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: "pong" } }] })}\n\ndata: [DONE]\n\n`, {
         headers: { "content-type": "text/event-stream" },
@@ -29,6 +34,8 @@ let open: () => Promise<{ profiles: Profiles; secrets: SecretStore }>;
 
 beforeEach(async () => {
   failing = [];
+  listed = null;
+  listCalls = [];
   dir = await fs.mkdtemp(path.join(os.tmpdir(), "ia-profiles-"));
   open = async () => {
     const store = new SettingsStore(path.join(dir, "settings.json"));
@@ -43,14 +50,15 @@ describe("Profiles (11.5)", () => {
     const { profiles } = await open();
     const added = await profiles.add({ presetId: "deepseek", apiKey: ` ${KEY} ` });
     expect(added.profiles).toEqual([
-      { id: expect.any(String), name: "DeepSeek", adapter: "openai-compatible", model: "deepseek-chat", active: false, primary: false, hasKey: true },
+      { id: expect.any(String), name: "DeepSeek", adapter: "openai-compatible", model: "deepseek-chat", active: false, primary: false },
     ]);
     expect(added.startBlocker).toMatch(/primary/);
     expect(JSON.stringify(added)).not.toContain(KEY);
     expect(await fs.readFile(path.join(dir, "settings.json"), "utf8")).not.toContain(KEY);
+    const settled = await profiles.settled();
 
     const again = await open(); // restart: fresh stores over the same files
-    expect(again.profiles.list()).toEqual(added);
+    expect(again.profiles.list()).toEqual(settled);
     const ref = JSON.parse(await fs.readFile(path.join(dir, "settings.json"), "utf8")).profiles[0].keyRef;
     expect(await again.secrets.get(ref)).toBe(KEY);
   });
@@ -67,21 +75,13 @@ describe("Profiles (11.5)", () => {
     expect(await secrets.get(ref)).toBeUndefined();
   });
 
-  it("replaces the key on edit, keeps it when the field is empty, and adds one to a keyless profile", async () => {
+  it("never changes a stored key on edit; a key changes only by delete and add (11.5f)", async () => {
     const { profiles, secrets } = await open();
     const { profiles: [p] } = await profiles.add({ presetId: "groq", apiKey: KEY });
-    const ref = async () => JSON.parse(await fs.readFile(path.join(dir, "settings.json"), "utf8")).profiles[0].keyRef;
-    const r1 = await ref();
-    expect(JSON.stringify(await profiles.edit(p.id, { apiKey: " sk-new " }))).not.toContain("sk-new");
-    expect(await ref()).toBe(r1);
-    expect(await secrets.get(r1)).toBe("sk-new");
-    await profiles.edit(p.id, { apiKey: "  " });
-    expect(await secrets.get(r1)).toBe("sk-new");
-
-    const { profiles: [, o] } = await profiles.add({ presetId: "ollama" });
-    expect(o.hasKey).toBe(false);
-    expect((await profiles.edit(o.id, { apiKey: "k2" })).profiles[1].hasKey).toBe(true);
-    expect(await secrets.get(`profile-${o.id}`)).toBe("k2");
+    const ref = JSON.parse(await fs.readFile(path.join(dir, "settings.json"), "utf8")).profiles[0].keyRef;
+    // A renderer that still sends a key is ignored.
+    await profiles.edit(p.id, { name: "G", apiKey: "sk-new" } as never);
+    expect(await secrets.get(ref)).toBe(KEY);
   });
 
   it("rejects bad renderer input", async () => {
@@ -118,9 +118,27 @@ describe("Profiles (11.5)", () => {
     expect(restarted.profiles.map(noCheck)).toEqual(l.profiles.map(noCheck));
     expect(restarted.profiles.filter((x) => x.active).map((x) => x.check)).toEqual([{ state: "checking" }, { state: "checking" }]);
 
-    // Turning the primary off leaves no primary until one is picked.
-    l = await again.profiles.setActive(c.id, false);
-    expect(l.profiles.some((x) => x.primary)).toBe(false);
+  });
+
+  it("hands the primary to the nearest active profile below, else above; none left means no primary (11.5e)", async () => {
+    const { profiles } = await open();
+    const ids: string[] = [];
+    for (const presetId of ["groq", "ollama", "deepseek", "cerebras"]) ids.push((await profiles.add({ presetId })).profiles.at(-1)!.id);
+    const [a, b, c, d] = ids;
+    const primary = (l: { profiles: { id: string; primary?: boolean }[] }) => l.profiles.find((x) => x.primary)?.id;
+    for (const id of [a, b, d]) await profiles.setActive(id, true);
+    await profiles.setPrimary(b);
+
+    // below: c is inactive, so d takes it
+    expect(primary(await profiles.setActive(b, false))).toBe(d);
+    // none below d: the nearest active above (a)
+    expect(primary(await profiles.setActive(d, false))).toBe(a);
+    // a backup turned off leaves the primary alone
+    await profiles.setActive(c, true);
+    expect(primary(await profiles.setActive(c, false))).toBe(a);
+    // no other active profile: no primary, Start blocked
+    const l = await profiles.setActive(a, false);
+    expect(primary(l)).toBeUndefined();
     expect(l.startBlocker).toMatch(/primary/);
   });
 
@@ -144,10 +162,9 @@ describe("Profiles (11.5)", () => {
     expect(l.startBlocker).toBeUndefined();
     expect(JSON.stringify(l)).not.toContain(KEY);
 
-    // A key change checks again; the failed backup warns and stays in the chain.
+    // A re-check that fails: the backup warns and stays in the chain.
     failing = ["deepseek"];
-    l = await profiles.edit(d.id, { apiKey: "sk-bad" });
-    expect(l.profiles[1].check).toEqual({ state: "checking" });
+    expect(profiles.check(d.id).profiles[1].check).toEqual({ state: "checking" });
     l = await profiles.settled();
     expect(l.profiles[1]).toMatchObject({ active: true, check: { state: "error" } });
     expect(l.startBlocker).toBeUndefined();
@@ -165,5 +182,48 @@ describe("Profiles (11.5)", () => {
     l = await profiles.setActive(d.id, false);
     expect(l.profiles[1].check).toBeUndefined();
     expect((await profiles.setActive(d.id, true)).profiles[1].check).toEqual({ state: "checking" });
+  });
+
+  it("offers the provider's models, picks the first right after Add, never changes a chosen one (11.5d)", async () => {
+    const { profiles } = await open();
+    listed = ["deepseek-flash", "deepseek-v4-pro"];
+    const added = await profiles.add({ presetId: "deepseek", apiKey: KEY });
+    expect(added.pending).toBe(true);
+    expect(added.profiles[0].model).toBe("deepseek-chat"); // the preset model until the list arrives
+    let l = await profiles.settled();
+    expect(l.pending).toBeUndefined();
+    expect(l.profiles[0]).toMatchObject({ model: "deepseek-flash", models: ["deepseek-flash", "deepseek-v4-pro"] });
+    expect(listCalls).toEqual(["https://api.deepseek.com/v1/models"]);
+
+    // A chosen model survives later checks and a reordered list.
+    const id = l.profiles[0].id;
+    await profiles.edit(id, { model: "deepseek-v4-pro" });
+    listed = ["deepseek-v5", "deepseek-flash"];
+    await profiles.setActive(id, true);
+    profiles.check(id);
+    l = await profiles.settled();
+    expect(l.profiles[0]).toMatchObject({ model: "deepseek-v4-pro", models: ["deepseek-v5", "deepseek-flash"], check: { state: "ok" } });
+    expect(JSON.stringify(l)).not.toContain(KEY);
+  });
+
+  it("keeps free text and the check result when the list fails or is empty; no list for the subscription (11.5d)", async () => {
+    const { profiles } = await open();
+    const { profiles: [o] } = await profiles.add({ presetId: "ollama" });
+    await profiles.setActive(o.id, true);
+    let l = await profiles.settled();
+    expect(l.profiles[0]).toMatchObject({ model: "llama3.1", check: { state: "ok" } });
+    expect(l.profiles[0].models).toBeUndefined();
+
+    listed = [];
+    profiles.check(o.id);
+    l = await profiles.settled();
+    expect(l.profiles[0].models).toBeUndefined();
+    expect(l.profiles[0].check?.state).toBe("ok");
+
+    listCalls = [];
+    await profiles.add({ presetId: "claude-subscription" });
+    l = await profiles.settled();
+    expect(l.profiles[1]).toMatchObject({ model: "claude-sonnet-5-5" });
+    expect(listCalls).toEqual([]);
   });
 });
