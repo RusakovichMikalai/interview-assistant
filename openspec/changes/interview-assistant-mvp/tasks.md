@@ -17,6 +17,7 @@
 ## 3. Usage modes
 
 - [x] 3.1 Mode selector with per-OS availability (no ALL-IN-ONE on Linux) and lock during session; verify: unit tests for availability matrix and lock
+- [x] 3.3 Revise availability: ALL-IN-ONE offered on Linux X11 (hidden by the band, 8.5), not on Wayland; verify: unit tests for the updated matrix incl. X11 vs Wayland
 - [ ] 3.2 HOST tray-only mode without hint window; verify: manual check on each OS, documented in README
 
 ## 4. Audio capture
@@ -66,6 +67,13 @@
 - [x] 8.2 Skip taskbar, switcher hiding, always on top, click-through, opacity; verify: manual check per OS
 - [ ] 8.3 Focus-free global hotkeys for all in-session actions; verify: manual test that call window keeps focus
 - [x] 8.4 Self-check via screen capture and pixel diff; verify: test reports visible when protection is off
+- [x] 8.5 Linux only: `IA-SHARE` manager – camera monitor and band height in settings, `xrandr --setmonitor` at session start, `--delmonitor` at end, quit and next start after a crash; verify: unit tests of the generated xrandr args with a fake runner, manual check in `xrandr --listactivemonitors`
+- [x] 8.6 Linux only: hint window placed in the band (about 500 px wide, centered under the camera, never taller than the band), "share IA-SHARE" notice at session start; verify: unit test of the computed bounds, manual Chrome share check that the window is not on the receiving side
+- [ ] 8.7 Linux only: short hint format for the band (2-3 theses, 40-50 char lines, large font, hotkey scroll); verify: prompt-assembly test, manual readability check
+- [ ] 8.8 Linux only: panic-hide hotkey hides and shows the window without focus change; self-check captures `IA-SHARE`; verify: manual test during a Chrome share
+- [ ] 8.9 Linux only: check that Zoom and Teams desktop list `IA-SHARE`; verify: note with result
+- [x] 8.10 Linux only: band as a panel – hint window reserves the band as a top screen-edge strut (`_NET_WM_STRUT_PARTIAL` on the band monitor span) so maximized windows on that monitor start below the band and show whole in `IA-SHARE`; strut removed with the band; verify: unit test of the strut values, manual check that a maximized window starts under the band
+- [x] 8.11 Close button: a small "×" in the top-right corner of the hint window quits the app; quit removes `IA-SHARE` like any other quit (8.5); verify: manual check that the click closes the app and `xrandr --listactivemonitors` no longer lists `IA-SHARE`
 
 ## 9. Pairing (HOST / VIEWER)
 
@@ -80,6 +88,14 @@
 
 ## 11. Integration
 
+Wiring tasks 11.4-11.8 come first; the end-to-end runs 11.1-11.3 depend on them.
+
+- [ ] 11.9 Full mock interview in ALL-IN-ONE on Linux Mint X11 sharing `IA-SHARE`; verify: hints shown in the band, band absent on receiver side, latency log within target
 - [ ] 11.1 Full mock interview in ALL-IN-ONE on Windows and macOS with screen share; verify: hints shown, window invisible on receiver side, latency log within target
 - [ ] 11.2 Full mock interview in HOST + VIEWER (Linux VIEWER); verify: hints shown on VIEWER, nothing on HOST screen
 - [ ] 11.3 Subscription limit and outage drill during a session; verify: hints continue from backup, overlay shows `API (limit)`
+- [ ] 11.4 IPC bridge: preload exposes typed `invoke`/`on` limited to an allowlist of channels; the hide toggle calls `applyContentProtection` in main and the badge shows the applied state; verify: unit test that unknown channels are rejected, e2e test that the toggle reaches main
+- [ ] 11.5 Profiles over IPC: list, add, edit, delete and "Test" go through main `SettingsStore` + `SecretStore`; API keys never reach the renderer; verify: e2e test that a saved profile survives restart and no key appears in renderer IPC payloads
+- [ ] 11.6 Session start in main: Router built from saved profiles (6.13), subscription adapter `warmUp()` reachable; the warm-up notice drives it over IPC (cold -> warming -> ready / failed); verify: test with a fake CLI that the notice reaches ready, manual check with the real subscription
+- [ ] 11.7 Hint pipeline in main: transcript turns -> `HintTrigger` / `SpeculativeStarter` -> Router -> overlay token stream over IPC; hotkey actions hint, chain-fast, chain-deep, scroll-up, scroll-down act (remaining part of 8.3); dev-only question input (absent from packaged builds) feeds an interviewer turn while STT (5.1) is not wired; verify: e2e test that a typed question streams a hint into the overlay and the chain hotkey switches the source, manual check that the call window keeps focus
+- [ ] 11.8 Live levels in the pre-interview check: capture RMS -> precheck meters over IPC; verify: manual check on Linux that both meters move and the silent-channel warning clears

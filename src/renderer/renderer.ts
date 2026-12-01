@@ -2,11 +2,12 @@
 // task groups.
 import { bindProtectionToggle, contentProtectionState, renderProtection } from "./protection-badge.js";
 import { renderAddRow, renderProfileList, type ProfileView } from "./profiles-ui.js";
+import { renderShareNotice, type ShareNotice } from "./share-notice.js";
 import { renderMeters, renderWarnings, silentWarnings, type ChannelState } from "./precheck-ui.js";
 
 declare global {
   interface Window {
-    app?: { version: string; platform?: string };
+    app?: { version: string; platform?: string; onShareNotice?: (cb: (n: ShareNotice) => void) => void; quit?: () => void };
   }
 }
 
@@ -60,5 +61,13 @@ if (addRow && list) {
   });
   paint();
 }
+
+// Linux capture-free band (task 8.6): main reports whether IA-SHARE was created
+// and which screen to share.
+const notice = document.getElementById("share-notice");
+if (notice) window.app?.onShareNotice?.((n) => renderShareNotice(notice, n));
+
+// Task 8.11: the dock-type band window has no title bar, so quit lives here.
+document.getElementById("quit")?.addEventListener("click", () => window.app?.quit?.());
 
 export {};

@@ -25,6 +25,13 @@ export interface Hotkeys {
   switchChain: string;
 }
 
+/** Linux-only capture-free band (task 8.5): xrandr name of the monitor under the
+ *  camera (null until the user picks it) and the top band height in px. */
+export interface ShareBandSettings {
+  monitor: string | null;
+  height: number;
+}
+
 export interface Settings {
   mode: UsageMode;
   language: Language;
@@ -34,6 +41,7 @@ export interface Settings {
    *  subscription profile is primary. Its presence turns on sticky fallback
    *  (spec 6.9). */
   fallbackProfileId?: string;
+  shareBand: ShareBandSettings;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -45,6 +53,7 @@ export const DEFAULT_SETTINGS: Settings = {
     triggerHint: "CommandOrControl+Shift+Space",
     switchChain: "CommandOrControl+Shift+C",
   },
+  shareBand: { monitor: null, height: 150 },
 };
 
 const MODES: UsageMode[] = ["all-in-one", "host", "viewer", "viewer-solo"];
@@ -58,7 +67,16 @@ export function normalizeSettings(raw: unknown): Settings {
     language: LANGS.includes(r.language as Language) ? (r.language as Language) : DEFAULT_SETTINGS.language,
     profiles: Array.isArray(r.profiles) ? r.profiles.map(normalizeProfile) : [],
     hotkeys: { ...DEFAULT_SETTINGS.hotkeys, ...(r.hotkeys ?? {}) },
+    shareBand: normalizeShareBand(r.shareBand),
     ...(typeof r.fallbackProfileId === "string" ? { fallbackProfileId: r.fallbackProfileId } : {}),
+  };
+}
+
+function normalizeShareBand(b: Partial<ShareBandSettings> | undefined): ShareBandSettings {
+  const d = DEFAULT_SETTINGS.shareBand;
+  return {
+    monitor: typeof b?.monitor === "string" && b.monitor ? b.monitor : d.monitor,
+    height: Number.isInteger(b?.height) && (b?.height as number) > 0 ? (b?.height as number) : d.height,
   };
 }
 

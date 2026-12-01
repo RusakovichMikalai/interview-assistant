@@ -1,8 +1,10 @@
-import { app, BrowserWindow, globalShortcut, utilityProcess, type UtilityProcess } from "electron";
+import { app, BrowserWindow, globalShortcut, ipcMain, utilityProcess, type UtilityProcess } from "electron";
 import * as path from "node:path";
 import { SettingsStore } from "./settings-store";
 import { applyContentProtection } from "./invisibility/protection";
 import { applyWindowFlags } from "./invisibility/window-flags";
+import { ShareBand, bandWindowBounds, reserveBand, shareNotice, type BandResult } from "./invisibility/share-band";
+import { hostPlatform } from "./modes/availability";
 import { DEFAULT_BINDINGS, registerHotkeys, type HotkeyAction } from "./invisibility/hotkeys";
 
 // Entry for the Electron main process. Owns the hint window, the settings store
@@ -10,11 +12,24 @@ import { DEFAULT_BINDINGS, registerHotkeys, type HotkeyAction } from "./invisibi
 // tasks.
 
 let sttProc: UtilityProcess | null = null;
+// Linux-only capture-free band; started/stopped with the interview session (11.6).
+const shareBand = process.platform === "linux" ? new ShareBand() : null;
 
-function createWindow(): BrowserWindow {
+function createWindow(band?: BandResult): BrowserWindow {
+  // In the Linux band the window is frameless and pinned to the band bounds, so
+  // no title bar or resize can push it into the shared IA-SHARE area (task 8.6).
+  // shortcut: xrandr pixels used as Electron DIP; correct only at scale factor 1, convert via screen.getAllDisplays() if HiDPI is needed.
+  const inBand = band?.ok ? bandWindowBounds(band.monitor, band.band) : undefined;
   const win = new BrowserWindow({
-    width: 420,
-    height: 560,
+    ...(inBand ?? { width: 420, height: 560 }),
+    // The compositor (Muffin/Mutter) skips the drop shadow only for ARGB windows; the shadow otherwise
+    // spills below the band into IA-SHARE and shows on the receiving side (8.6 Chrome check).
+    ...(inBand
+      ? { frame: false, resizable: false, maxHeight: inBand.height, transparent: true, hasShadow: false, alwaysOnTop: true,
+          // Dock type: the window manager exempts docks from the work area, otherwise it pushes the
+          // window below its own strut (8.10 manual check).
+          type: "dock" }
+      : {}),
     show: true,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
@@ -23,6 +38,13 @@ function createWindow(): BrowserWindow {
     },
   });
   void win.loadFile(path.join(__dirname, "..", "renderer", "index.html"));
+  // Panel-like band (8.10): maximized windows on the camera monitor start below the band.
+  // X11 native handle is the window XID (unsigned long, low 32 bits are the id).
+  if (band?.ok && !reserveBand(win.getNativeWindowHandle().readUInt32LE(0), band.monitor, band.band))
+    console.warn("xprop failed: maximized windows will cover the band area");
+  // Transparent window needs an opaque page, otherwise the hint text floats over whatever is behind.
+  if (inBand) win.webContents.on("did-finish-load", () => void win.webContents.insertCSS("html { background: #fff; }"));
+  if (band) win.webContents.once("did-finish-load", () => win.webContents.send("share-notice", shareNotice(band)));
   return win;
 }
 
@@ -30,11 +52,12 @@ function createWindow(): BrowserWindow {
 // on the window here and drive the low-visibility flags (task 8.2); the hint and
 // chain/scroll actions route to the hint pipeline, assembled in integration
 // (group 11), so they are stubbed until then.
-function registerSessionHotkeys(win: BrowserWindow): void {
+function registerSessionHotkeys(win: BrowserWindow, inBand = false): void {
   const vis = { hidden: false, clickThrough: false };
   const reapply = (): void => {
     applyContentProtection(win, process.platform, vis.hidden);
-    applyWindowFlags(win, vis.hidden, { clickThrough: vis.clickThrough });
+    // The band window is always low-visibility (on top, off the taskbar): it must stay above the call.
+    applyWindowFlags(win, vis.hidden || inBand, { clickThrough: vis.clickThrough });
   };
   reapply();
 
@@ -67,17 +90,25 @@ function startSttProcess(): void {
 app.whenReady().then(async () => {
   const store = new SettingsStore(path.join(app.getPath("userData"), "settings.json"));
   await store.load();
+  shareBand?.clearLeftover();
 
   startSttProcess();
-  registerSessionHotkeys(createWindow());
+  // shortcut: the band starts with the app in ALL-IN-ONE on Linux X11 until session start lands in main (11.6), which moves this there.
+  const s = store.get();
+  const band = shareBand && s.mode === "all-in-one" && hostPlatform() === "linux" ? shareBand.start(s.shareBand) : undefined;
+  registerSessionHotkeys(createWindow(band), band?.ok ?? false);
 
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) registerSessionHotkeys(createWindow());
   });
 });
 
+// Close button (8.11); will-quit below removes IA-SHARE.
+ipcMain.on("quit-app", () => app.quit());
+
 app.on("will-quit", () => {
   globalShortcut.unregisterAll();
+  shareBand?.stop();
 });
 
 app.on("window-all-closed", () => {

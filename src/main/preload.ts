@@ -1,4 +1,4 @@
-import { contextBridge } from "electron";
+import { contextBridge, ipcRenderer } from "electron";
 
 // Minimal, safe bridge. The API surface grows as renderer features land.
 // Runs in a sandboxed context, so it exposes primitives only (no local requires);
@@ -6,4 +6,7 @@ import { contextBridge } from "electron";
 contextBridge.exposeInMainWorld("app", {
   version: process.env.npm_package_version ?? "0.1.0",
   platform: process.platform,
+  // shortcut: one fixed channel; folds into the allowlisted invoke/on bridge in 11.4.
+  onShareNotice: (cb: (notice: unknown) => void) => ipcRenderer.on("share-notice", (_e, n) => cb(n)),
+  quit: () => ipcRenderer.send("quit-app"),
 });

@@ -9,9 +9,12 @@
       body { font: 14px system-ui, sans-serif; margin: 0; padding: 16px; background: #141414; color: #eaeaea; }
       h1 { font-size: 15px; margin: 0 0 8px; }
       .muted { color: #8a8a8a; }
+      #quit { position: fixed; top: 4px; right: 4px; z-index: 1; }
     </style>
   </head>
   <body>
+    <button type="button" id="quit" title="Quit" aria-label="Quit">×</button>
+    <div id="share-notice" hidden></div>
     <h1>Interview Assistant</h1>
     <p class="muted" id="status">Skeleton build.</p>
     <p class="muted" id="protection"></p>
