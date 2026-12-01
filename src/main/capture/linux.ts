@@ -9,7 +9,6 @@
 
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import type { Readable } from "node:stream";
-import type { ChannelKind } from "./precheck";
 
 export interface PcmFormat {
   /** Samples per second. 16 kHz is what the STT process consumes (design D2). */
@@ -21,34 +20,6 @@ export interface PcmFormat {
 }
 
 export const STT_FORMAT: PcmFormat = { rate: 16000, channels: 1, bits: 16 };
-
-export interface LinuxSource {
-  /** PulseAudio/PipeWire source name, e.g. alsa_output.pci-....analog-stereo.monitor */
-  name: string;
-  /** true for a sink monitor (system output), false for a real input (mic). */
-  monitor: boolean;
-}
-
-/** Parse `pactl list sources short` into named sources, flagging sink monitors. */
-export function parseSources(text: string): LinuxSource[] {
-  return text
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line) => line.split(/\s+/)[1]) // columns: index NAME driver sample-spec state
-    .filter((name): name is string => Boolean(name) && name !== "-")
-    .map((name) => ({ name, monitor: name.endsWith(".monitor") }));
-}
-
-/**
- * Pick the capture source for a channel: a monitor for the interviewer (system
- * output), a non-monitor input for the candidate (mic).
- * shortcut: first match wins; explicit per-channel device choice is renderer UI
- * (deferred to integration, like the pre-interview check).
- */
-export function pickSource(sources: LinuxSource[], kind: ChannelKind): LinuxSource | undefined {
-  return sources.find((s) => (kind === "system" ? s.monitor : !s.monitor));
-}
 
 export interface Recorder {
   /** Raw headerless PCM (s16le, STT_FORMAT) from the source. */

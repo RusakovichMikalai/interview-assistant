@@ -1,40 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseSources, pickSource, wavHeader, STT_FORMAT } from "../src/main/capture/linux";
-
-// Real `pactl list sources short` shape (index NAME driver sample-spec state).
-const PACTL = `
-47\tvirtual-call-mix.monitor\tPipeWire\tfloat32le 2ch 48000Hz\tRUNNING
-57\talsa_output.pci-0000_06_00.1.hdmi-stereo.monitor\tPipeWire\ts16le 2ch 48000Hz\tSUSPENDED
-62\talsa_output.pci-0000_06_00.6.analog-stereo.monitor\tPipeWire\ts16le 2ch 48000Hz\tRUNNING
-63\talsa_input.pci-0000_06_00.6.analog-stereo\tPipeWire\ts16le 2ch 48000Hz\tRUNNING
-`;
-
-describe("linux capture source selection (4.3)", () => {
-  it("parses sources and flags sink monitors", () => {
-    const s = parseSources(PACTL);
-    expect(s.map((x) => x.name)).toEqual([
-      "virtual-call-mix.monitor",
-      "alsa_output.pci-0000_06_00.1.hdmi-stereo.monitor",
-      "alsa_output.pci-0000_06_00.6.analog-stereo.monitor",
-      "alsa_input.pci-0000_06_00.6.analog-stereo",
-    ]);
-    expect(s.map((x) => x.monitor)).toEqual([true, true, true, false]);
-  });
-
-  it("ignores blank lines and placeholder names", () => {
-    expect(parseSources("\n  \n")).toEqual([]);
-  });
-
-  it("picks a monitor for system and a real input for mic", () => {
-    const s = parseSources(PACTL);
-    expect(pickSource(s, "system")?.name).toBe("virtual-call-mix.monitor");
-    expect(pickSource(s, "mic")?.name).toBe("alsa_input.pci-0000_06_00.6.analog-stereo");
-  });
-
-  it("returns undefined when no matching source exists", () => {
-    expect(pickSource([{ name: "x.monitor", monitor: true }], "mic")).toBeUndefined();
-  });
-});
+import { wavHeader, STT_FORMAT } from "../src/main/capture/linux";
 
 describe("wav header (4.3 verify)", () => {
   it("writes a canonical 44-byte PCM header for the STT format", () => {
