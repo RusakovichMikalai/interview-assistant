@@ -62,3 +62,18 @@ export function windowVisibleInCapture(
 ): boolean {
   return markerFraction(crop, marker, tolerance) >= minFraction;
 }
+
+/**
+ * Index of the capture source whose thumbnail matches the target aspect ratio, or
+ * -1. Linux band (task 8.8): Electron names screen sources "Screen N", not by the
+ * xrandr monitor name, so IA-SHARE is found by its shape instead (thumbnails keep
+ * the source aspect; the band makes IA-SHARE shorter than any full monitor).
+ */
+export function sourceByAspect(
+  sizes: readonly { width: number; height: number }[],
+  target: { width: number; height: number },
+  tolerance = 0.01,
+): number {
+  const want = target.width / target.height;
+  return sizes.findIndex((s) => s.height > 0 && Math.abs(s.width / s.height - want) / want <= tolerance);
+}

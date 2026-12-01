@@ -6,6 +6,7 @@ import { applyWindowFlags } from "./invisibility/window-flags";
 import { ShareBand, bandWindowBounds, reserveBand, shareNotice, type BandResult } from "./invisibility/share-band";
 import { hostPlatform } from "./modes/availability";
 import { DEFAULT_BINDINGS, registerHotkeys, type HotkeyAction } from "./invisibility/hotkeys";
+import { CAPTURE_MARKER, captureShowsWindow } from "./invisibility/capture-probe";
 
 // Entry for the Electron main process. Owns the hint window, the settings store
 // and the STT utility process. This is skeleton wiring; features land in later
@@ -45,7 +46,26 @@ function createWindow(band?: BandResult): BrowserWindow {
   // Transparent window needs an opaque page, otherwise the hint text floats over whatever is behind.
   if (inBand) win.webContents.on("did-finish-load", () => void win.webContents.insertCSS("html { background: #fff; }"));
   if (band) win.webContents.once("did-finish-load", () => win.webContents.send("share-notice", shareNotice(band)));
+  if (band?.ok) win.webContents.once("did-finish-load", () => void bandSelfCheck(win, band.monitor.width, band.monitor.height - band.band));
   return win;
+}
+
+// Linux self-check (8.8): paint the marker for a moment, grab IA-SHARE through
+// desktopCapturer and warn in the share notice if the window leaked into it.
+async function bandSelfCheck(win: BrowserWindow, width: number, height: number): Promise<void> {
+  const { r, g, b } = CAPTURE_MARKER;
+  const key = await win.webContents.insertCSS(`html, body { background: rgb(${r},${g},${b}) !important; }`);
+  let visible: boolean | undefined;
+  try {
+    await new Promise((done) => setTimeout(done, 300)); // let the compositor paint the marker
+    visible = await captureShowsWindow(CAPTURE_MARKER, { width, height });
+  } finally {
+    await win.webContents.removeInsertedCSS(key);
+  }
+  // shortcut: a missing IA-SHARE source only logs; surface it in the UI if users hit it.
+  if (visible === undefined) console.warn("self-check: no IA-SHARE capture source found");
+  else if (visible)
+    win.webContents.send("share-notice", { ok: false, message: "Self-check: the window shows in IA-SHARE." });
 }
 
 // Focus-free global hotkeys (task 8.3). toggle-hide and toggle-click-through act
@@ -71,6 +91,8 @@ function registerSessionHotkeys(win: BrowserWindow, inBand = false): void {
     "scroll-up": pipeline("scroll-up"),
     "scroll-down": pipeline("scroll-down"),
     "toggle-hide": () => {
+      // Linux band (8.8): hints stay visible at all times by user choice, so there is nothing to hide.
+      if (inBand) return;
       vis.hidden = !vis.hidden;
       reapply();
     },

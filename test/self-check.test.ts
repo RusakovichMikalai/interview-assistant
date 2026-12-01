@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { frameFromBgra, markerFraction, windowVisibleInCapture, type Frame, type Rgb } from "../src/main/invisibility/self-check";
+import { frameFromBgra, markerFraction, sourceByAspect, windowVisibleInCapture, type Frame, type Rgb } from "../src/main/invisibility/self-check";
 
 const MARKER: Rgb = { r: 255, g: 0, b: 255 }; // magenta the window paints
 
@@ -43,5 +43,16 @@ describe("capture self-check (8.4)", () => {
     const frame = frameFromBgra(2, 1, bgra);
     expect([frame.rgba[0], frame.rgba[1], frame.rgba[2]]).toEqual([255, 0, 255]);
     expect(markerFraction(frame, MARKER)).toBe(1);
+  });
+});
+
+describe("sourceByAspect (Linux band self-check, 8.8)", () => {
+  const share = { width: 1920, height: 930 }; // HDMI-A-0 minus a 150 px band
+  it("picks the IA-SHARE thumbnail among full monitors", () => {
+    // Thumbnails fit inside 1920x930: full 16:9 monitors shrink to 1653x930.
+    expect(sourceByAspect([{ width: 1653, height: 930 }, { width: 1920, height: 930 }, { width: 1653, height: 930 }], share)).toBe(1);
+  });
+  it("returns -1 when IA-SHARE is not listed", () => {
+    expect(sourceByAspect([{ width: 1653, height: 930 }, { width: 0, height: 0 }], share)).toBe(-1);
   });
 });
