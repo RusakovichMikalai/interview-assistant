@@ -19,13 +19,19 @@ describe("profile CRUD UI (6.1)", () => {
     const el = document.createElement("div");
     const onAdd = vi.fn();
     renderAddRow(el, onAdd);
-    expect([...el.querySelectorAll("option")].map((o) => (o as HTMLOptionElement).value)).toEqual(
+    expect([...el.querySelectorAll("select.preset option")].map((o) => (o as HTMLOptionElement).value)).toEqual(
       PRESET_CHOICES.map((c) => c.id),
     );
     (el.querySelector("select.preset") as HTMLSelectElement).value = "deepseek";
     (el.querySelector("input.model") as HTMLInputElement).value = "  deepseek-chat  ";
+    (el.querySelector("select.role") as HTMLSelectElement).value = "deep";
+    const key = el.querySelector("input.key") as HTMLInputElement;
+    expect(key.type).toBe("password");
+    key.value = " sk-1 ";
     (el.querySelector("button.add") as HTMLButtonElement).click();
-    expect(onAdd).toHaveBeenCalledWith("deepseek", "deepseek-chat"); // trimmed
+    // trimmed; the key field is cleared after Add
+    expect(onAdd).toHaveBeenCalledWith({ presetId: "deepseek", model: "deepseek-chat", role: "deep", apiKey: "sk-1" });
+    expect(key.value).toBe("");
   });
 
   it("paints a row per profile with its name, type and model", () => {
@@ -39,6 +45,20 @@ describe("profile CRUD UI (6.1)", () => {
       "claude-haiku-5-5",
       "llama3.1",
     ]);
+  });
+
+  it("sends a typed replacement key once and clears the field; empty sends nothing", () => {
+    const el = document.createElement("div");
+    const onEdit = vi.fn();
+    renderProfileList(el, [{ ...profiles[0], hasKey: true }, profiles[1]], { onEdit, onTest() {}, onDelete() {} });
+    const [k1, k2] = [...el.querySelectorAll("input.key")] as HTMLInputElement[];
+    expect([k1.type, k1.placeholder, k2.placeholder]).toEqual(["password", "key saved, type to replace", "API key"]);
+    k1.value = " sk-2 ";
+    k1.dispatchEvent(new Event("change"));
+    expect(onEdit).toHaveBeenCalledWith("a", { apiKey: "sk-2" });
+    expect(k1.value).toBe("");
+    k2.dispatchEvent(new Event("change"));
+    expect(onEdit).toHaveBeenCalledTimes(1);
   });
 
   it("reports an inline name or model edit for the right profile", () => {

@@ -12,6 +12,8 @@ export interface ProfileView {
   /** Provider type label, e.g. "anthropic" / "openai-compatible". */
   type: string;
   model: string;
+  /** A key is stored in main; the key itself never reaches the renderer. */
+  hasKey?: boolean;
 }
 
 /** User-facing preset choices for the "Add" dropdown (mirrors PRESETS ids/labels). */
@@ -28,34 +30,45 @@ export const PRESET_CHOICES: readonly { id: string; label: string }[] = [
 export type TestResultView = { ok: true; ttftMs: number } | { ok: false; error: string };
 
 export interface ProfileCallbacks {
-  onEdit(id: string, patch: { name?: string; model?: string }): void;
+  onEdit(id: string, patch: { name?: string; model?: string; apiKey?: string }): void;
   onTest(id: string): void;
   onDelete(id: string): void;
 }
 
-/** Paint the "Add from preset" row and wire it; onAdd gets the chosen preset id
- *  and the entered model (empty string when the user leaves it to the default). */
-export function renderAddRow(
-  el: HTMLElement,
-  onAdd: (presetId: string, model: string) => void,
-): void {
+export interface AddInput {
+  presetId: string;
+  /** Empty string when the user leaves it to the preset default. */
+  model: string;
+  role: "fast" | "deep";
+  /** Empty string when no key is entered (local Ollama). */
+  apiKey: string;
+}
+
+/** Paint the "Add from preset" row (preset, model, role, API key) and wire it. */
+export function renderAddRow(el: HTMLElement, onAdd: (input: AddInput) => void): void {
   const select = document.createElement("select");
   select.className = "preset";
-  for (const c of PRESET_CHOICES) {
-    const opt = document.createElement("option");
-    opt.value = c.id;
-    opt.textContent = c.label;
-    select.append(opt);
-  }
+  for (const c of PRESET_CHOICES) select.append(new Option(c.label, c.id));
   const model = document.createElement("input");
   model.className = "model";
   model.placeholder = "model (optional)";
+  const role = document.createElement("select");
+  role.className = "role";
+  role.append(new Option("fast", "fast"), new Option("deep", "deep"));
+  const key = document.createElement("input");
+  key.className = "key";
+  key.type = "password";
+  key.placeholder = "API key";
+  key.autocomplete = "off";
   const add = document.createElement("button");
   add.type = "button";
   add.className = "add";
   add.textContent = "Add";
-  add.addEventListener("click", () => onAdd(select.value, model.value.trim()));
-  el.replaceChildren(select, model, add);
+  add.addEventListener("click", () => {
+    onAdd({ presetId: select.value, model: model.value.trim(), role: role.value as AddInput["role"], apiKey: key.value.trim() });
+    key.value = ""; // the key does not linger in the page
+  });
+  el.replaceChildren(select, model, role, key, add);
 }
 
 /** Paint one row per profile, each with inline name/model edit, a Test button
@@ -81,6 +94,18 @@ export function renderProfileList(el: HTMLElement, profiles: ProfileView[], cb: 
       model.value = p.model;
       model.addEventListener("change", () => cb.onEdit(p.id, { model: model.value }));
 
+      // Replace-only key field: empty keeps the stored key, the typed one is cleared after sending.
+      const key = document.createElement("input");
+      key.className = "key";
+      key.type = "password";
+      key.autocomplete = "off";
+      key.placeholder = p.hasKey ? "key saved, type to replace" : "API key";
+      key.addEventListener("change", () => {
+        const value = key.value.trim();
+        key.value = "";
+        if (value) cb.onEdit(p.id, { apiKey: value });
+      });
+
       const test = document.createElement("button");
       test.type = "button";
       test.className = "test";
@@ -96,7 +121,7 @@ export function renderProfileList(el: HTMLElement, profiles: ProfileView[], cb: 
       del.textContent = "Delete";
       del.addEventListener("click", () => cb.onDelete(p.id));
 
-      row.append(name, type, model, test, result, del);
+      row.append(name, type, model, key, test, result, del);
       return row;
     }),
   );

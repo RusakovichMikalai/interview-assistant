@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -10,7 +10,13 @@ import { _electron as electron, type ElectronApplication, type Page } from "play
 // A throwaway user-data dir keeps the saved settings of the real app untouched.
 
 const userData = mkdtempSync(join(tmpdir(), "ia-e2e-"));
-const launch = () => electron.launch({ args: [".", `--user-data-dir=${userData}`], cwd: resolve(__dirname, "..") });
+// basic password store: safeStorage works under xvfb without a desktop keyring.
+const launch = () =>
+  electron.launch({ args: [".", `--user-data-dir=${userData}`, "--password-store=basic"], cwd: resolve(__dirname, "..") });
+const KEY = "sk-e2e-secret-4242";
+// Every profile/settings read the renderer can make; none may carry the key.
+const rendererPayloads = (p: Page) =>
+  p.evaluate(async () => JSON.stringify([await window.app!.invoke("profiles-list"), await window.app!.invoke("settings-get")]));
 
 let app: ElectronApplication;
 let page: Page; // the Settings window
@@ -53,6 +59,27 @@ it("paints the provider-profile add row with the preset choices", async () => {
   await tab(page, "llm");
   await expect.poll(() => page.locator("#profiles-add select.preset option").count()).toBe(7);
   expect(await page.locator("#profiles-add button.add").textContent()).toBe("Add");
+});
+
+// Task 11.5: a profile added in the LLM tab is saved in main; the key stays there.
+it("adds a profile with a key that never reaches the renderer", async () => {
+  await tab(page, "llm");
+  await page.locator("#profiles-add select.preset").selectOption("deepseek");
+  await page.locator("#profiles-add input.key").fill(KEY);
+  await page.locator("#profiles-add button.add").click();
+  await expect.poll(() => page.locator("#profiles-list .profile input.name").inputValue()).toBe("DeepSeek");
+  expect(await page.locator("#profiles-add input.key").inputValue()).toBe("");
+  expect(await rendererPayloads(page)).not.toContain(KEY);
+  expect(await page.content()).not.toContain(KEY);
+  expect(readFileSync(join(userData, "settings.json"), "utf8")).not.toContain(KEY);
+  // Replacing the key from the profile row: same one-way rule.
+  const rowKey = page.locator("#profiles-list .profile input.key");
+  await expect.poll(() => rowKey.getAttribute("placeholder")).toBe("key saved, type to replace");
+  await rowKey.fill(`${KEY}-2`);
+  await rowKey.press("Tab");
+  await expect.poll(() => rowKey.inputValue()).toBe("");
+  expect(await rendererPayloads(page)).not.toContain(KEY);
+  expect(readFileSync(join(userData, "settings.json"), "utf8")).not.toContain(KEY);
 });
 
 // Task 4.5: the pre-interview check must paint a level meter per channel and,
@@ -176,4 +203,10 @@ it("shows the saved General setting after a restart", async () => {
   await page.waitForLoadState("domcontentloaded");
   await tab(page, "general");
   await expect.poll(() => page.locator('select[name="language"]').inputValue()).toBe("en");
+});
+
+it("shows the saved profile after a restart, still without its key", async () => {
+  await tab(page, "llm");
+  await expect.poll(() => page.locator("#profiles-list .profile input.model").inputValue()).toBe("deepseek-chat");
+  expect(await rendererPayloads(page)).not.toContain(KEY);
 });

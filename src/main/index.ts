@@ -11,6 +11,9 @@ import { DEFAULT_BINDINGS, registerHotkeys, type HotkeyAction } from "./invisibi
 import { CAPTURE_MARKER, captureShowsWindow } from "./invisibility/capture-probe";
 import { AppShell } from "./app-state";
 import { normalizeSettings, type Settings } from "../shared/settings";
+import { SecretStore, electronEncryptor } from "./secret-store";
+import { Profiles, type NewProfile, type ProfileEdit } from "./profiles";
+import { realClaudeSpawn } from "./llm/adapters/claude-subscription";
 
 // Entry for the Electron main process. Owns the hint window, the settings store
 // and the STT utility process. This is skeleton wiring; features land in later
@@ -28,6 +31,7 @@ let toggleHide: (() => ContentProtection) | undefined;
 // App shell (11.10): the framed Settings window, and the hint window while in Interview.
 const shell = new AppShell();
 let store: SettingsStore | undefined;
+let profiles: Profiles | undefined;
 let settingsWin: BrowserWindow | undefined;
 let interviewWin: BrowserWindow | undefined;
 
@@ -202,6 +206,7 @@ function stopInterview(): void {
 app.whenReady().then(async () => {
   store = new SettingsStore(path.join(app.getPath("userData"), "settings.json"));
   await store.load();
+  profiles = new Profiles(store, new SecretStore(path.join(app.getPath("userData"), "secrets.json"), electronEncryptor()), { spawn: realClaudeSpawn() });
   shareBand?.clearLeftover();
 
   startSttProcess();
@@ -237,6 +242,18 @@ ipcMain.handle(
     return store.get();
   }),
 );
+
+// Profiles (11.5): no handler returns a key; changes are locked in Interview like settings-save.
+const loaded = (): Profiles => {
+  if (!profiles) throw new Error("Settings are not loaded yet");
+  return profiles;
+};
+ipcMain.handle("profiles-list", () => loaded().list());
+ipcMain.handle("profile-test", (_e, id: string) => loaded().test(id));
+ipcMain.handle("profile-add", shell.lockedInInterview((_e: unknown, input: NewProfile) => loaded().add(input)));
+ipcMain.handle("profile-edit", shell.lockedInInterview((_e: unknown, id: string, patch: ProfileEdit) => loaded().edit(id, patch)));
+ipcMain.handle("profile-delete", shell.lockedInInterview((_e: unknown, id: string) => loaded().remove(id)));
+ipcMain.handle("profile-fallback", shell.lockedInInterview((_e: unknown, id?: string) => loaded().setFallback(id)));
 
 app.on("will-quit", () => {
   globalShortcut.unregisterAll();
