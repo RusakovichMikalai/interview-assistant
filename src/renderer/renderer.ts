@@ -5,8 +5,24 @@ import { bindProtectionToggle, contentProtectionState, renderProtection } from "
 import { renderShareNotice } from "./share-notice.js";
 import { TABS, buildTabs } from "./tabs/index.js";
 import { renderWarmupNotice } from "./warmup-notice.js";
+import { HintFeed } from "./hint-feed.js";
+import { renderBullets, renderHistory, renderTranscript, type Turn } from "./overlay.js";
 
-const interview = new URLSearchParams(location.search).get("view") === "interview";
+const params = new URLSearchParams(location.search);
+const interview = params.get("view") === "interview";
+
+// Dev-only question input (11.7): in the overlay, or in its own window when the
+// overlay sits in the Linux band, where the pointer barrier keeps the mouse out.
+const dev = document.getElementById("dev-question") as HTMLFormElement | null;
+if (dev && params.get("dev") === "1") {
+  dev.hidden = false;
+  dev.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const input = dev.elements.namedItem("q") as HTMLInputElement;
+    if (input.value.trim()) void window.app?.invoke("dev-question", input.value.trim());
+    input.value = "";
+  });
+}
 
 const status = document.getElementById("status");
 if (status) status.textContent = `Ready. v${window.app?.version ?? "?"}`;
@@ -39,15 +55,38 @@ if (interview) {
   const warmup = document.getElementById("warmup-notice");
   if (warmup) window.app?.on("warm-state", (s) => renderWarmupNotice(warmup, s.state, s.llm));
 
+  // Hint stream (11.7): the current hint repaints per chunk, the history only when it grows.
+  const current = document.getElementById("hint-current");
+  const history = document.getElementById("hint-history");
+  const error = document.getElementById("hint-error");
+  const feed = new HintFeed();
+  let shown = -1;
+  window.app?.on("hint", (e) => {
+    feed.apply(e);
+    if (current) renderBullets(current, feed.current);
+    const earlier = feed.earlier;
+    if (history && earlier.length !== shown) renderHistory(history, earlier);
+    shown = earlier.length;
+    if (error) {
+      error.textContent = feed.error;
+      error.hidden = !feed.error;
+    }
+  });
+  const transcript = document.getElementById("transcript");
+  const turns: Turn[] = [];
+  window.app?.on("transcript", (t) => {
+    turns.push(t);
+    if (transcript) renderTranscript(transcript, turns);
+  });
+
   // Task 8.7: scroll hotkeys page through whatever does not fit (the band is only ~150 px tall).
-  // Other session actions reach the hint pipeline in 11.7.
   window.app?.on("session-action", (a) => {
     const el = document.scrollingElement;
     // Instant, not smooth: the band window never has focus and the smooth animation does not run there.
     if (el && (a === "scroll-up" || a === "scroll-down"))
       el.scrollTop += (a === "scroll-up" ? -0.4 : 0.4) * window.innerHeight;
   });
-} else {
+} else if (params.get("view") !== "dev") {
   const view = document.getElementById("settings-view");
   const bar = document.getElementById("tabs");
   const panels = document.getElementById("tab-panels");

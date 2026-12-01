@@ -31,7 +31,9 @@ const startFakeOllama = () =>
         return void res.end(JSON.stringify({ object: "list", data: [{ id: "fake-small" }, { id: "fake-big" }] }));
       }
       res.writeHead(200, { "content-type": "text/event-stream" });
-      res.end(`data: ${JSON.stringify({ choices: [{ delta: { content: "pong" } }] })}\n\ndata: [DONE]\n\n`);
+      // A hint in bullet chunks (11.7); checks and the warm-up only need some text.
+      const chunks = ["- Fake", " point one\n", "- point two"];
+      res.end(chunks.map((c) => `data: ${JSON.stringify({ choices: [{ delta: { content: c } }] })}\n\n`).join("") + "data: [DONE]\n\n");
     });
     ollama.once("error", fail).listen(11434, () => done()); // all interfaces: "localhost" may resolve to ::1
   });
@@ -238,6 +240,17 @@ it("capture self-check sees the window when protection is off", async () => {
   });
 
   expect(result.visible, JSON.stringify(result)).toBe(true);
+});
+
+// Task 11.7: a question typed in the dev input becomes an interviewer turn, and
+// its hint streams from the fake model into the overlay as bullets.
+it("a typed question streams a hint into the overlay", async () => {
+  await hints.evaluate(() => document.getElementById("capture-marker")?.remove());
+  const input = hints.locator("#dev-question input");
+  await input.fill("What is a closure?");
+  await input.press("Enter");
+  await expect.poll(() => hints.locator("#hint-current li").allTextContents(), { timeout: 15_000 }).toEqual(["Fake point one", "point two"]);
+  expect(await hints.locator("#transcript .turn .text").allTextContents()).toEqual(["What is a closure?"]);
 });
 
 // Task 11.10: stop returns to Settings: the hint window closes, hotkeys go, settings unlock.

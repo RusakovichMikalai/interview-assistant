@@ -16,6 +16,8 @@ import { Profiles, type NewProfile, type ProfileEdit } from "./profiles";
 import { realClaudeSpawn } from "./llm/adapters/claude-subscription";
 import { realTimers } from "./llm/timers";
 import { InterviewSession, type WarmState } from "./session";
+import { HintPipeline } from "./hints/pipeline";
+import { LatencyLog } from "./hints/latency";
 
 // Entry for the Electron main process. Owns the hint window, the settings store
 // and the STT utility process. This is skeleton wiring; features land in later
@@ -28,6 +30,8 @@ const shareBand = process.platform === "linux" ? new ShareBand() : null;
 let barrier: BarrierHandle | undefined;
 // Notification window in the band (8.13); undefined without the band.
 let notifyWin: BrowserWindow | undefined;
+// Dev builds only (11.7): question input outside the band, which the mouse cannot enter.
+let devWin: BrowserWindow | undefined;
 // Hide toggle of the current hint window; the renderer button reaches it over IPC (11.4).
 let toggleHide: (() => ContentProtection) | undefined;
 // App shell (11.10): the framed Settings window, and the hint window while in Interview.
@@ -38,6 +42,8 @@ let settingsWin: BrowserWindow | undefined;
 let interviewWin: BrowserWindow | undefined;
 // Router + subscription warm-up of the running interview (11.6).
 let session: InterviewSession | undefined;
+// Transcript turns -> hint stream into the interview window (11.7).
+let hints: HintPipeline | undefined;
 
 const webPreferences = () => ({ preload: path.join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false });
 
@@ -69,7 +75,7 @@ function createWindow(band?: BandResult): BrowserWindow {
     show: true,
     webPreferences: webPreferences(),
   });
-  void win.loadFile(path.join(__dirname, "..", "renderer", "index.html"), { query: { view: "interview" } });
+  void win.loadFile(path.join(__dirname, "..", "renderer", "index.html"), { query: { view: "interview", ...(app.isPackaged || inBand ? {} : { dev: "1" }) } });
   // Panel-like band (8.10): maximized windows on the camera monitor start below the band.
   // X11 native handle is the window XID (unsigned long, low 32 bits are the id).
   if (band?.ok && !reserveBand(win.getNativeWindowHandle().readUInt32LE(0), band.monitor, band.band))
@@ -127,9 +133,8 @@ async function bandSelfCheck(win: BrowserWindow, width: number, height: number):
 }
 
 // Focus-free global hotkeys (task 8.3). toggle-hide and toggle-click-through act
-// on the window here and drive the low-visibility flags (task 8.2); the hint and
-// chain/scroll actions route to the hint pipeline, assembled in integration
-// (group 11), so they are stubbed until then.
+// on the window here and drive the low-visibility flags (task 8.2); the hint
+// hotkey asks the hint pipeline (11.7), scroll actions move the overlay page.
 function registerSessionHotkeys(win: BrowserWindow, inBand = false): void {
   // Off the band the overlay starts hidden from capture (Windows/macOS, app-shell spec).
   const vis = { hidden: !inBand, clickThrough: false };
@@ -148,17 +153,16 @@ function registerSessionHotkeys(win: BrowserWindow, inBand = false): void {
     return reapply();
   };
 
-  // shortcut: pipeline-bound actions no-op until group 11 wires the hint pipeline.
-  const pipeline = (action: HotkeyAction) => () => win.webContents.send("session-action", action);
+  const scroll = (action: HotkeyAction) => () => win.webContents.send("session-action", action);
 
   const failed = registerHotkeys(globalShortcut, DEFAULT_BINDINGS, {
     // The hint hotkey also retries a failed warm-up; warmUp is a no-op once warming or ready.
     hint: () => {
       void session?.warmUp();
-      pipeline("hint")();
+      hints?.hotkey();
     },
-    "scroll-up": pipeline("scroll-up"),
-    "scroll-down": pipeline("scroll-down"),
+    "scroll-up": scroll("scroll-up"),
+    "scroll-down": scroll("scroll-down"),
     "toggle-hide": () => void toggleHide?.(),
     "toggle-click-through": () => {
       vis.clickThrough = !vis.clickThrough;
@@ -206,6 +210,15 @@ async function startInterview(): Promise<void> {
   const band = shareBand && s.mode === "all-in-one" && hostPlatform() === "linux" ? shareBand.start(s.shareBand) : undefined;
   const win = createWindow(band);
   interviewWin = win;
+  const toWin = (channel: string, payload: unknown) => !win.isDestroyed() && win.webContents.send(channel, payload);
+  hints = new HintPipeline({
+    router: sess.router,
+    timers: realTimers,
+    language: s.language,
+    latency: new LatencyLog(realTimers),
+    send: (e) => toWin("hint", e),
+    onTurn: (t) => toWin("transcript", t),
+  });
   // Initial notice once the page listens; later changes go through the session callback.
   win.webContents.once("did-finish-load", () => win.webContents.send("warm-state", warmState(sess.warmState, sess.router.head())));
   if (band?.ok)
@@ -215,6 +228,11 @@ async function startInterview(): Promise<void> {
       (e: Error) => notify(`Pointer barrier failed, the mouse can enter the band: ${e.message}`),
     );
   registerSessionHotkeys(win, band?.ok ?? false);
+  if (band?.ok && !app.isPackaged) {
+    devWin = new BrowserWindow({ width: 480, height: 160, title: "Dev question", webPreferences: webPreferences() });
+    devWin.removeMenu();
+    void devWin.loadFile(path.join(__dirname, "..", "renderer", "index.html"), { query: { view: "dev", dev: "1" } });
+  }
   settingsWin?.hide();
 }
 
@@ -223,6 +241,8 @@ function stopInterview(): void {
   if (shell.state !== "interview") return;
   globalShortcut.unregisterAll();
   toggleHide = undefined;
+  hints?.cancel();
+  hints = undefined;
   session?.dispose();
   session = undefined;
   barrier?.close();
@@ -231,8 +251,8 @@ function stopInterview(): void {
   // Settings shows first, so closing the hint windows never leaves the app windowless.
   (settingsWin && !settingsWin.isDestroyed() ? settingsWin : (settingsWin = createSettingsWindow())).show();
   shell.state = "settings";
-  for (const w of [notifyWin, interviewWin]) if (w && !w.isDestroyed()) w.destroy();
-  notifyWin = interviewWin = undefined;
+  for (const w of [notifyWin, interviewWin, devWin]) if (w && !w.isDestroyed()) w.destroy();
+  notifyWin = interviewWin = devWin = undefined;
 }
 
 app.whenReady().then(async () => {
@@ -288,6 +308,9 @@ ipcMain.handle("profile-edit", shell.lockedInInterview((_e: unknown, id: string,
 ipcMain.handle("profile-delete", shell.lockedInInterview((_e: unknown, id: string) => loaded().remove(id)));
 ipcMain.handle("profile-active", shell.lockedInInterview((_e: unknown, id: string, on: boolean) => loaded().setActive(id, on)));
 ipcMain.handle("profile-primary", shell.lockedInInterview((_e: unknown, id: string) => loaded().setPrimary(id)));
+// Dev-only question input (11.7): types an interviewer turn while STT (5.1) is not wired.
+// Packaged builds register no handler, so the call fails even if a page sends it.
+if (!app.isPackaged) ipcMain.handle("dev-question", (_e, text: string) => void hints?.turn({ role: "interviewer", text: String(text) }));
 ipcMain.handle("profile-move", shell.lockedInInterview((_e: unknown, id: string, by: number) => loaded().move(id, by)));
 
 app.on("will-quit", () => {

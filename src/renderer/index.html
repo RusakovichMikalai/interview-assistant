@@ -16,11 +16,17 @@
       <nav id="tabs"></nav>
       <div id="tab-panels"></div>
     </div>
+    <!-- Dev builds only (11.7): main adds dev=1 to the URL when not packaged. -->
+    <form id="dev-question" hidden><input name="q" placeholder="Interviewer question (dev)" autocomplete="off"></form>
     <div id="interview-view" hidden>
       <button type="button" id="quit" title="Quit" aria-label="Quit">×</button>
       <p class="muted" id="protection"></p>
       <button type="button" id="hideToggle">Hide from capture</button>
-      <div id="hints"></div>
+      <div id="hints">
+        <p id="hint-error" hidden></p>
+        <ul id="hint-current"></ul>
+        <ol id="hint-history"></ol>
+      </div>
       <div id="transcript"></div>
     </div>
     <script type="module" src="./renderer.js"></script>

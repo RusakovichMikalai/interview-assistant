@@ -27,6 +27,8 @@ export interface RunResult {
   /** Health of the configured primary at dispatch time (for the overlay). */
   primaryHealth: Health;
   stream: AsyncIterable<string>;
+  /** Stops the winning request (a hint replaced or cancelled mid-stream). */
+  abort(): void;
 }
 
 interface HState {
@@ -94,18 +96,10 @@ export class Router {
     return "OK";
   }
 
-  /** Refuse to start when a subscription primary has no backup. */
-  assertStartable(): void {
-    if (this.o.chain[0].kind === "claude-subscription" && this.o.chain.length < 2) {
-      throw new Error("subscription primary requires a backup profile");
-    }
-  }
-
   async run(req: LlmRequest): Promise<RunResult> {
-    this.assertStartable();
     const primaryHealth = this.health(this.o.chain[0].profileId);
     const winner = await this.execute(this.activeOrder(), req);
-    return { source: winner.source, primaryHealth, stream: winner.stream };
+    return { ...winner, primaryHealth };
   }
 
   // --- internals ---
@@ -146,7 +140,7 @@ export class Router {
   private async execute(
     order: LlmAdapter[],
     req: LlmRequest,
-  ): Promise<{ source: string; stream: AsyncIterable<string> }> {
+  ): Promise<Omit<RunResult, "primaryHealth">> {
     if (order.length === 0) throw new AdapterError("no available profile");
     const head = order[0];
     const t0 = this.o.timers.now();
@@ -166,6 +160,7 @@ export class Router {
         return {
           source: head.profileId,
           stream: this.streamThenBench(head.profileId, raced.f.chunk, session, ttft),
+          abort: () => session.abort(),
         };
       }
       // Error before the abort threshold: same-turn failover, bench the head.

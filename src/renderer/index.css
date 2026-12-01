@@ -18,3 +18,7 @@ body.settings button, body.settings select { font: inherit; }
 .result[data-state="ok"] { color: #2e9d4f; }
 .result[data-state="error"] { color: #c0392b; }
 .start-warning { color: #b7791f; }
+#hint-error { color: #f85149; margin: 4px 0; }
+#hint-current { margin: 4px 0; padding-left: 18px; font-weight: 600; }
+#hint-history { margin: 4px 0; padding-left: 18px; color: #9e9e9e; }
+#dev-question input { width: 100%; box-sizing: border-box; }

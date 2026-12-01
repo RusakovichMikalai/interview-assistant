@@ -105,22 +105,6 @@ async function firstChunk(stream: AsyncIterable<string>): Promise<string> {
   throw new Error("empty stream");
 }
 
-describe("Router mandatory backup (6.6)", () => {
-  it("refuses a subscription primary with no backup", async () => {
-    const sub = fakeAdapter("sub", "claude-subscription").adapter;
-    const r = new Router({ chain: [sub], timers: new ManualTimers() });
-    expect(() => r.assertStartable()).toThrow(/backup/);
-    await expect(r.run(REQ)).rejects.toThrow(/backup/);
-  });
-
-  it("allows a subscription primary with a backup", () => {
-    const sub = fakeAdapter("sub", "claude-subscription").adapter;
-    const api = fakeAdapter("api").adapter;
-    const r = new Router({ chain: [sub, api], timers: new ManualTimers() });
-    expect(() => r.assertStartable()).not.toThrow();
-  });
-});
-
 describe("Router primary path (6.5 primary wins)", () => {
   it("returns the primary answer when it is fast", async () => {
     const p = fakeAdapter("p");

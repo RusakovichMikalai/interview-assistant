@@ -5,6 +5,8 @@ import type { NotifyMessage } from "./notify.js";
 import type { ShareNotice } from "./share-notice.js";
 import type { CheckView } from "./profiles-ui.js";
 import type { WarmState } from "./warmup-notice.js";
+import type { HintEvent } from "./hint-feed.js";
+import type { Turn } from "./overlay.js";
 
 /** General-tab settings (task 11.10); restates the fields of shared/settings.ts. */
 export type UsageMode = "all-in-one" | "host" | "viewer" | "viewer-solo";
@@ -63,6 +65,8 @@ export type InvokeMap = {
   "profile-active": [[string, boolean], ProfileList];
   "profile-primary": [[string], ProfileList];
   "profile-move": [[string, -1 | 1], ProfileList];
+  // Dev builds only (11.7): a typed interviewer turn while STT is not wired.
+  "dev-question": [[string], void];
 };
 
 /** channel -> payload of a main-to-renderer event. */
@@ -72,6 +76,8 @@ export type OnMap = {
   notify: NotifyMessage;
   protection: ContentProtection;
   "warm-state": { state: WarmState; llm: string };
+  hint: HintEvent;
+  transcript: Turn;
 };
 
 declare global {
