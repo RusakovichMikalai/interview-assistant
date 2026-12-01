@@ -2,6 +2,7 @@ import { app, BrowserWindow, globalShortcut, ipcMain, utilityProcess, type Utili
 import * as path from "node:path";
 import { SettingsStore } from "./settings-store";
 import { applyContentProtection } from "./invisibility/protection";
+import type { ContentProtection } from "../shared/invisibility";
 import { applyWindowFlags } from "./invisibility/window-flags";
 import { ShareBand, bandBarriers, bandWindowBounds, notifyWindowBounds, reserveBand, shareNotice, type BandResult, type Bounds, type ShareNotice } from "./invisibility/share-band";
 import { holdBarriers, type BarrierHandle } from "./invisibility/x11-barrier";
@@ -20,6 +21,8 @@ const shareBand = process.platform === "linux" ? new ShareBand() : null;
 let barrier: BarrierHandle | undefined;
 // Notification window in the band (8.13); undefined without the band.
 let notifyWin: BrowserWindow | undefined;
+// Hide toggle of the current hint window; the renderer button reaches it over IPC (11.4).
+let toggleHide: (() => ContentProtection) | undefined;
 
 function createWindow(band?: BandResult): BrowserWindow {
   // In the Linux band the window is frameless and pinned to the band bounds, so
@@ -106,12 +109,20 @@ async function bandSelfCheck(win: BrowserWindow, width: number, height: number):
 // (group 11), so they are stubbed until then.
 function registerSessionHotkeys(win: BrowserWindow, inBand = false): void {
   const vis = { hidden: false, clickThrough: false };
-  const reapply = (): void => {
-    applyContentProtection(win, process.platform, vis.hidden);
+  const reapply = (): ContentProtection => {
+    const state = applyContentProtection(win, process.platform, vis.hidden);
     // The band window is always low-visibility (on top, off the taskbar): it must stay above the call.
     applyWindowFlags(win, vis.hidden || inBand, { clickThrough: vis.clickThrough });
+    // The badge paints what was applied, whichever side (hotkey or button) flipped it.
+    win.webContents.send("protection", state);
+    return state;
   };
   reapply();
+  toggleHide = () => {
+    // Linux band (8.8): hints stay visible at all times by user choice, so there is nothing to hide.
+    if (!inBand) vis.hidden = !vis.hidden;
+    return reapply();
+  };
 
   // shortcut: pipeline-bound actions no-op until group 11 wires the hint pipeline.
   const pipeline = (action: HotkeyAction) => () => win.webContents.send("session-action", action);
@@ -122,12 +133,7 @@ function registerSessionHotkeys(win: BrowserWindow, inBand = false): void {
     "chain-deep": pipeline("chain-deep"),
     "scroll-up": pipeline("scroll-up"),
     "scroll-down": pipeline("scroll-down"),
-    "toggle-hide": () => {
-      // Linux band (8.8): hints stay visible at all times by user choice, so there is nothing to hide.
-      if (inBand) return;
-      vis.hidden = !vis.hidden;
-      reapply();
-    },
+    "toggle-hide": () => void toggleHide?.(),
     "toggle-click-through": () => {
       vis.clickThrough = !vis.clickThrough;
       reapply();
@@ -169,8 +175,10 @@ app.whenReady().then(async () => {
   });
 });
 
+// Renderer calls (11.4): exactly the INVOKE allowlist of preload.ts.
+ipcMain.handle("toggle-hide", () => toggleHide?.());
 // Close button (8.11); will-quit below removes IA-SHARE.
-ipcMain.on("quit-app", () => app.quit());
+ipcMain.handle("quit", () => app.quit());
 
 app.on("will-quit", () => {
   globalShortcut.unregisterAll();

@@ -96,3 +96,20 @@ it("capture self-check sees the window when protection is off", async () => {
 
   expect(result.visible, JSON.stringify(result)).toBe(true);
 });
+
+// Task 11.4: the hide toggle goes renderer -> preload -> main, main applies it
+// (the low-visibility flags pin the window on top) and the badge repaints from
+// main's "protection" event. Linux disables the button, so the bridge is called directly.
+it("hide toggle reaches main and the badge shows the applied state", async () => {
+  const onTop = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isAlwaysOnTop());
+  const before = await onTop();
+  await page.evaluate(() => (document.getElementById("protection")!.textContent = "stale"));
+  const state = await page.evaluate(() => window.app!.invoke("toggle-hide"));
+  expect(state.label).toMatch(/not supported/);
+  await expect.poll(() => page.locator("#protection").textContent()).toBe(state.label);
+  // Off the band the toggle flips the flags; in the band the window is already on top and stays so.
+  expect(await onTop()).toBe(true);
+  await page.evaluate(() => window.app!.invoke("toggle-hide"));
+  expect(await onTop()).toBe(before);
+  await expect(page.evaluate(() => (window.app as any).invoke("nope"))).rejects.toThrow(/not allowed/);
+});

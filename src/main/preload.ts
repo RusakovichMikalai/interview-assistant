@@ -1,20 +1,21 @@
 import { contextBridge, ipcRenderer } from "electron";
 
-// Minimal, safe bridge. The API surface grows as renderer features land.
-// Runs in a sandboxed context, so it exposes primitives only (no local requires);
-// the renderer derives views such as capture-protection state from these.
+// Typed IPC bridge (task 11.4). The renderer reaches main only through these
+// allowlisted channels; anything else is rejected here, before it hits IPC.
+// Runs in a sandboxed context, so the lists live inline (no local requires).
+// Keep in sync with the ipcMain.handle calls in index.ts and Window.app in the renderer.
+const INVOKE = new Set(["toggle-hide", "quit"]);
+const ON = new Set(["share-notice", "session-action", "notify", "protection"]);
+
+// Both windows (hints, notification) share this preload and the same object.
 contextBridge.exposeInMainWorld("app", {
   version: process.env.npm_package_version ?? "0.1.0",
   platform: process.platform,
-  // shortcut: one fixed channel; folds into the allowlisted invoke/on bridge in 11.4.
-  onShareNotice: (cb: (notice: unknown) => void) => ipcRenderer.on("share-notice", (_e, n) => cb(n)),
-  quit: () => ipcRenderer.send("quit-app"),
-  // shortcut: same fixed-channel form as onShareNotice; folds into the 11.4 bridge.
-  onSessionAction: (cb: (action: string) => void) => ipcRenderer.on("session-action", (_e, a) => cb(a)),
-});
-
-// Notification window (8.13). Same preload for both windows; each page uses its own object.
-contextBridge.exposeInMainWorld("notifyApp", {
-  onShareNotice: (cb: (notice: unknown) => void) => ipcRenderer.on("share-notice", (_e, n) => cb(n)),
-  onNotify: (cb: (m: unknown) => void) => ipcRenderer.on("notify", (_e, m) => cb(m)),
+  invoke: (channel: string, ...args: unknown[]): Promise<unknown> =>
+    INVOKE.has(channel) ? ipcRenderer.invoke(channel, ...args) : Promise.reject(new Error(`IPC channel not allowed: ${channel}`)),
+  on: (channel: string, cb: (payload: unknown) => void): void => {
+    if (!ON.has(channel)) throw new Error(`IPC channel not allowed: ${channel}`);
+    // The event object is dropped: it carries the sender and must not reach the page.
+    ipcRenderer.on(channel, (_e, payload) => cb(payload));
+  },
 });

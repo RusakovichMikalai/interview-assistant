@@ -2,14 +2,9 @@
 // task groups.
 import { bindProtectionToggle, contentProtectionState, renderProtection } from "./protection-badge.js";
 import { renderAddRow, renderProfileList, type ProfileView } from "./profiles-ui.js";
-import { renderShareNotice, type ShareNotice } from "./share-notice.js";
+import { renderShareNotice } from "./share-notice.js";
 import { renderMeters, renderWarnings, silentWarnings, type ChannelState } from "./precheck-ui.js";
 
-declare global {
-  interface Window {
-    app?: { version: string; platform?: string; onShareNotice?: (cb: (n: ShareNotice) => void) => void; quit?: () => void; onSessionAction?: (cb: (action: string) => void) => void };
-  }
-}
 
 const status = document.getElementById("status");
 if (status) status.textContent = `Ready. v${window.app?.version ?? "?"}`;
@@ -21,12 +16,13 @@ const platform = window.app?.platform ?? "";
 if (protection) {
   renderProtection(protection, contentProtectionState(platform, false));
   if (toggle) {
-    bindProtectionToggle(toggle, contentProtectionState(platform, false), (hidden) => {
-      renderProtection(protection, contentProtectionState(platform, hidden));
-      // shortcut: indicator only; the setContentProtection call reaches the main
-      // process over IPC when session wiring lands (integration, task group 11).
+    // Main owns the hide state (the hotkey flips it too), so the click asks main to
+    // toggle and the badge paints what main actually applied (task 11.4).
+    bindProtectionToggle(toggle, contentProtectionState(platform, false), () => {
+      void window.app?.invoke("toggle-hide");
     });
   }
+  window.app?.on("protection", (s) => renderProtection(protection, s));
 }
 
 // Pre-interview audio check (task 4.5). Before any capture both channels read
@@ -65,14 +61,14 @@ if (addRow && list) {
 // Linux capture-free band (task 8.6): main reports whether IA-SHARE was created
 // and which screen to share.
 const notice = document.getElementById("share-notice");
-if (notice) window.app?.onShareNotice?.((n) => renderShareNotice(notice, n));
+if (notice) window.app?.on("share-notice", (n) => renderShareNotice(notice, n));
 
 // Task 8.11: the dock-type band window has no title bar, so quit lives here.
-document.getElementById("quit")?.addEventListener("click", () => window.app?.quit?.());
+document.getElementById("quit")?.addEventListener("click", () => void window.app?.invoke("quit"));
 
 // Task 8.7: scroll hotkeys page through whatever does not fit (the band is only ~150 px tall).
 // Other session actions reach the hint pipeline in 11.7.
-window.app?.onSessionAction?.((a) => {
+window.app?.on("session-action", (a) => {
   const el = document.scrollingElement;
   // Instant, not smooth: the band window never has focus and the smooth animation does not run there.
   if (el && (a === "scroll-up" || a === "scroll-down"))
