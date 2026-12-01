@@ -4,9 +4,9 @@ import {
   subscriptionArgs,
   subscriptionEnv,
   SUBSCRIPTION_MODEL,
-  type ChildProc,
 } from "../src/main/llm/adapters/claude-subscription";
 import { AdapterError, LimitError, type LlmRequest } from "../src/shared/llm";
+import { flush, spawner } from "./fake-claude";
 
 const REQ: LlmRequest = { system: "s", turns: [], question: "q?" };
 
@@ -18,69 +18,11 @@ const textDelta = (text: string) => ({
 });
 const resultDone = () => ({ type: "result", subtype: "success", is_error: false, result: "ok" });
 
-// A fake `claude` CLI child whose output lines the test feeds by hand.
-function fakeChild() {
-  const q: string[] = [];
-  let waiter: ((r: IteratorResult<string>) => void) | null = null;
-  let closed = false;
-  const writes: string[] = [];
-  const lines: AsyncIterableIterator<string> = {
-    [Symbol.asyncIterator]() {
-      return this;
-    },
-    next() {
-      if (q.length) return Promise.resolve({ done: false, value: q.shift()! });
-      if (closed) return Promise.resolve({ done: true, value: undefined } as IteratorResult<string>);
-      return new Promise<IteratorResult<string>>((res) => (waiter = res));
-    },
-    return() {
-      closed = true;
-      return Promise.resolve({ done: true, value: undefined } as IteratorResult<string>);
-    },
-  };
-  const child: ChildProc = {
-    writeLine: (l) => void writes.push(l),
-    lines,
-    kill: () => void (closed = true),
-  };
-  return {
-    child,
-    writes,
-    emit(obj: unknown) {
-      const v = JSON.stringify(obj);
-      if (waiter) {
-        const w = waiter;
-        waiter = null;
-        w({ done: false, value: v });
-      } else q.push(v);
-    },
-    exit() {
-      closed = true;
-      if (waiter) {
-        const w = waiter;
-        waiter = null;
-        w({ done: true, value: undefined } as IteratorResult<string>);
-      }
-    },
-  };
-}
-
-function spawner() {
-  const children: ReturnType<typeof fakeChild>[] = [];
-  const spawn = () => {
-    const c = fakeChild();
-    children.push(c);
-    return c.child;
-  };
-  return { spawn, children, get count() { return children.length; } };
-}
-
 async function collect(tokens: AsyncIterable<string>): Promise<string[]> {
   const out: string[] = [];
   for await (const t of tokens) out.push(t);
   return out;
 }
-const flush = () => new Promise<void>((r) => setImmediate(r));
 
 describe("subscriptionArgs (6.3)", () => {
   it("forces the default non-thinking model by default", () => {

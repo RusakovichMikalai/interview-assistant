@@ -183,6 +183,11 @@ class ClaudeSubscription implements LlmAdapter {
   warmUp(): Promise<void> {
     if (this.warmed) return Promise.resolve();
     if (!this.warming) {
+      // Retry from the warm-up notice: the user may have logged in since, so start a fresh process.
+      if (this.loggedOut) {
+        this.loggedOut = false;
+        this.dispose();
+      }
       const s = this.send(WARMUP_REQUEST);
       this.warming = (async () => {
         for await (const _ of s.tokens) void _; // reply discarded

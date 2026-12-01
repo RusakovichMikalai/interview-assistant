@@ -6,7 +6,7 @@ import { contextBridge, ipcRenderer } from "electron";
 // Keep in sync with the ipcMain.handle calls in index.ts and Window.app in the renderer.
 const INVOKE = new Set(["toggle-hide", "quit", "start-interview", "stop-interview", "settings-get", "settings-save",
   "profiles-list", "profile-add", "profile-edit", "profile-delete", "profile-active", "profile-primary", "profile-move", "profile-test", "profiles-settled"]);
-const ON = new Set(["share-notice", "session-action", "notify", "protection"]);
+const ON = new Set(["share-notice", "session-action", "notify", "protection", "warm-state"]);
 
 // Both windows (hints, notification) share this preload and the same object.
 contextBridge.exposeInMainWorld("app", {

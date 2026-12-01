@@ -65,7 +65,7 @@ A separate setting "Use Claude subscription" SHALL route hints through the Claud
 
 #### Scenario: Warm-up notice
 - **WHEN** a session uses the subscription option and its CLI process has not completed a warm-up turn
-- **THEN** the overlay shows a notice to warm up the session before the interview, with an action that runs the warm-up, and the notice clears once warm-up finishes
+- **THEN** the warm-up starts by itself when the interview starts, the overlay shows its progress without any mouse action (the band keeps the mouse out), the notice says the session is warm once warm-up finishes, and a failed warm-up is retried with the hint hotkey
 
 ### Requirement: Model list and chain
 The LLM tab SHALL list every saved profile vertically in an order the user sets with move up/down controls. Each profile SHALL have an "active" checkbox. Exactly one active profile SHALL be marked primary. When the user clears the "active" checkbox of the primary, the first active profile below it in the list SHALL become primary; with none below, the first active profile above it. With no other active profile, no primary is set. The chain of a session SHALL be the primary followed by the other active profiles in list order. Inactive profiles SHALL keep their settings and keys but SHALL NOT be used in a session. "Start interview" SHALL be disabled, with the reason shown, while no primary is set. When the subscription option is the primary, at least one active API profile SHALL follow it in the chain.

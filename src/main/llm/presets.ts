@@ -152,9 +152,11 @@ export function startWarning(settings: Settings, checks: ReadonlyMap<string, Che
   return failed.length ? `Backup failed the connection check: ${failed.join(", ")}` : undefined;
 }
 
-export function buildRouter(settings: Settings, timers: Timers, deps: AdapterDeps = {}): Router {
+/** `keys` maps a profile id to its API key (main reads them from SecretStore, task 11.6). */
+export function buildRouter(settings: Settings, timers: Timers, deps: AdapterDeps & { keys?: ReadonlyMap<string, string> } = {}): Router {
   const byId = new Map(settings.profiles.map((p) => [p.id, p]));
-  return new Router({ chain: chainIds(settings).map((id) => adapterFromProfile(byId.get(id)!, deps)), timers });
+  const chain = chainIds(settings).map((id) => adapterFromProfile(byId.get(id)!, { ...deps, apiKey: deps.keys?.get(id) ?? deps.apiKey }));
+  return new Router({ chain, timers });
 }
 
 // --- "Test" button: time to first token, or the error text ---

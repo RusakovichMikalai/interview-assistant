@@ -4,6 +4,8 @@ import type { SecretStore } from "./secret-store";
 import {
   addProfile,
   adapterFromProfile,
+  buildRouter,
+  chainIds,
   profileFromPreset,
   removeProfile,
   startBlocker,
@@ -15,6 +17,8 @@ import {
   type TestResult,
 } from "./llm/presets";
 import { listModels } from "./llm/adapters/http";
+import type { Router } from "./llm/router";
+import type { Timers } from "./llm/timers";
 
 // Profile CRUD behind the renderer IPC (task 11.5). Profiles persist through
 // SettingsStore, API keys through SecretStore; nothing returned here carries a
@@ -205,6 +209,18 @@ export class Profiles {
     } finally {
       this.running.delete(run);
     }
+  }
+
+  /** Router over the active chain with each profile's key from SecretStore (task 11.6). */
+  async router(timers: Timers): Promise<Router> {
+    const s = this.store.get();
+    const keys = new Map<string, string>();
+    for (const id of chainIds(s)) {
+      const ref = this.find(id).keyRef;
+      const key = ref ? await this.secrets.get(ref) : undefined;
+      if (key) keys.set(id, key);
+    }
+    return buildRouter(s, timers, { ...this.deps, keys });
   }
 
   private async runTest(id: string): Promise<TestResult> {

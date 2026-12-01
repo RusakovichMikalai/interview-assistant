@@ -4,6 +4,7 @@ import type { ContentProtection } from "./protection-badge.js";
 import type { NotifyMessage } from "./notify.js";
 import type { ShareNotice } from "./share-notice.js";
 import type { CheckView } from "./profiles-ui.js";
+import type { WarmState } from "./warmup-notice.js";
 
 /** General-tab settings (task 11.10); restates the fields of shared/settings.ts. */
 export type UsageMode = "all-in-one" | "host" | "viewer" | "viewer-solo";
@@ -70,6 +71,7 @@ export type OnMap = {
   "session-action": string;
   notify: NotifyMessage;
   protection: ContentProtection;
+  "warm-state": { state: WarmState; llm: string };
 };
 
 declare global {

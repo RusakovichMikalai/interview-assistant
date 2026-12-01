@@ -14,6 +14,8 @@ import { normalizeSettings, type Settings } from "../shared/settings";
 import { SecretStore, electronEncryptor } from "./secret-store";
 import { Profiles, type NewProfile, type ProfileEdit } from "./profiles";
 import { realClaudeSpawn } from "./llm/adapters/claude-subscription";
+import { realTimers } from "./llm/timers";
+import { InterviewSession, type WarmState } from "./session";
 
 // Entry for the Electron main process. Owns the hint window, the settings store
 // and the STT utility process. This is skeleton wiring; features land in later
@@ -34,6 +36,8 @@ let store: SettingsStore | undefined;
 let profiles: Profiles | undefined;
 let settingsWin: BrowserWindow | undefined;
 let interviewWin: BrowserWindow | undefined;
+// Router + subscription warm-up of the running interview (11.6).
+let session: InterviewSession | undefined;
 
 const webPreferences = () => ({ preload: path.join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false });
 
@@ -148,7 +152,11 @@ function registerSessionHotkeys(win: BrowserWindow, inBand = false): void {
   const pipeline = (action: HotkeyAction) => () => win.webContents.send("session-action", action);
 
   const failed = registerHotkeys(globalShortcut, DEFAULT_BINDINGS, {
-    hint: pipeline("hint"),
+    // The hint hotkey also retries a failed warm-up; warmUp is a no-op once warming or ready.
+    hint: () => {
+      void session?.warmUp();
+      pipeline("hint")();
+    },
     "scroll-up": pipeline("scroll-up"),
     "scroll-down": pipeline("scroll-down"),
     "toggle-hide": () => void toggleHide?.(),
@@ -169,16 +177,37 @@ function startSttProcess(): void {
 
 // "Start interview" (app-shell spec): band, IA-SHARE, barrier and session hotkeys on Linux
 // ALL-IN-ONE, the capture-protected overlay elsewhere; the Settings window hides.
-function startInterview(): void {
+async function startInterview(): Promise<void> {
   if (shell.state === "interview" || !store || !profiles) return;
   const s = store.get();
   // The renderer disables the button too; this guards a stray call (tasks 11.5b, 11.5c).
   const blocker = profiles.list().startBlocker;
   if (blocker) throw new Error(blocker);
-  shell.state = "interview";
+  shell.state = "interview"; // set before the await: a second click returns above
+  let sess: InterviewSession;
+  // The notice names the profile that takes the next turn: name and model (11.6).
+  const warmState = (state: WarmState, head: string) => {
+    const p = s.profiles.find((x) => x.id === head);
+    return { state, llm: p ? (p.model ? `${p.name} (${p.model})` : p.name) : head };
+  };
+  try {
+    sess = new InterviewSession(await profiles.router(realTimers), (st, head) => {
+      if (interviewWin && !interviewWin.isDestroyed()) interviewWin.webContents.send("warm-state", warmState(st, head));
+    });
+  } catch (e) {
+    shell.state = "settings";
+    throw e;
+  }
+  // Stopped while the keys were read: drop the session, raise nothing.
+  if (shell.state !== "interview") return sess.dispose();
+  session = sess;
+  // The band blocks the mouse, so warm-up starts here, not from a button (11.6).
+  void sess.warmUp();
   const band = shareBand && s.mode === "all-in-one" && hostPlatform() === "linux" ? shareBand.start(s.shareBand) : undefined;
   const win = createWindow(band);
   interviewWin = win;
+  // Initial notice once the page listens; later changes go through the session callback.
+  win.webContents.once("did-finish-load", () => win.webContents.send("warm-state", warmState(sess.warmState, sess.router.head())));
   if (band?.ok)
     holdBarriers(bandBarriers(band.monitor, band.band), { onLost: (r) => notify(`Pointer barrier lifted (${r}): the mouse can enter the band`) }).then(
       // A barrier that arrives after stop (or for an older session) is dropped at once.
@@ -194,6 +223,8 @@ function stopInterview(): void {
   if (shell.state !== "interview") return;
   globalShortcut.unregisterAll();
   toggleHide = undefined;
+  session?.dispose();
+  session = undefined;
   barrier?.close();
   barrier = undefined;
   shareBand?.stop();
@@ -261,6 +292,7 @@ ipcMain.handle("profile-move", shell.lockedInInterview((_e: unknown, id: string,
 
 app.on("will-quit", () => {
   globalShortcut.unregisterAll();
+  session?.dispose();
   barrier?.close();
   shareBand?.stop();
 });

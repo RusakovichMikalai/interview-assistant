@@ -47,6 +47,9 @@ export class Router {
   /** Profiles benched by a trigger; sink to the back of the chain until the
    *  process restarts (spec "Sequential failover along the chain"). */
   private readonly benched = new Set<string>();
+  private lastHead: string;
+  /** Called when the profile that takes the next turn changes (failover); the overlay names it. */
+  onHeadChange?: (profileId: string) => void;
 
   constructor(options: RouterOptions) {
     this.o = {
@@ -57,11 +60,29 @@ export class Router {
       ...options,
     };
     if (this.o.chain.length < 1) throw new Error("the chain needs a primary profile");
+    this.lastHead = this.o.chain[0].profileId;
+  }
+
+  /** Profile that takes the next turn: the head of the health-sorted chain. */
+  head(): string {
+    return this.activeOrder()[0].profileId;
+  }
+
+  /** Bench a profile that failed outside a turn (the start check, task 11.6). */
+  bench(profileId: string, err: Error): void {
+    this.markError(profileId, err);
+    this.benched.add(profileId);
+    this.headMaybeChanged();
   }
 
   /** Profile ids in configured order (diagnostics and tests). */
   chainProfileIds(): string[] {
     return this.o.chain.map((a) => a.profileId);
+  }
+
+  /** Chain adapters in configured order (session warm-up and dispose, task 11.6). */
+  adapters(): readonly LlmAdapter[] {
+    return this.o.chain;
   }
 
   health(profileId: string): Health {
@@ -148,15 +169,13 @@ export class Router {
         };
       }
       // Error before the abort threshold: same-turn failover, bench the head.
-      this.markError(head.profileId, raced.f.err);
-      this.benched.add(head.profileId);
+      this.bench(head.profileId, raced.f.err);
       return this.execute(order.slice(1), req);
     }
 
     // No token by the abort threshold: drop it, bench it, fail over same-turn.
     session.abort();
-    this.markError(head.profileId, new AdapterError("no first token within abort threshold"));
-    this.benched.add(head.profileId);
+    this.bench(head.profileId, new AdapterError("no first token within abort threshold"));
     return this.execute(order.slice(1), req);
   }
 
@@ -173,6 +192,15 @@ export class Router {
     for await (const c of session.tokens) yield c;
     if (ttft > this.o.slowThresholdMs) this.st(id).slowUntil = Infinity; // SLOW for the session, like the bench
     if (ttft > this.o.slowThresholdMs || session.warned) this.benched.add(id);
+    this.headMaybeChanged();
+  }
+
+  // shortcut: a LIMITED/DOWN window that expires by time is noticed only at the next bench or turn end.
+  private headMaybeChanged(): void {
+    const h = this.head();
+    if (h === this.lastHead) return;
+    this.lastHead = h;
+    this.onHeadChange?.(h);
   }
 }
 

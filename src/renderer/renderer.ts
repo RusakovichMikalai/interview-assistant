@@ -4,6 +4,7 @@
 import { bindProtectionToggle, contentProtectionState, renderProtection } from "./protection-badge.js";
 import { renderShareNotice } from "./share-notice.js";
 import { TABS, buildTabs } from "./tabs/index.js";
+import { renderWarmupNotice } from "./warmup-notice.js";
 
 const interview = new URLSearchParams(location.search).get("view") === "interview";
 
@@ -33,6 +34,10 @@ if (interview) {
   // and which screen to share.
   const notice = document.getElementById("share-notice");
   if (notice) window.app?.on("share-notice", (n) => renderShareNotice(notice, n));
+
+  // Subscription warm-up (task 11.6): main warms up on start and reports the state.
+  const warmup = document.getElementById("warmup-notice");
+  if (warmup) window.app?.on("warm-state", (s) => renderWarmupNotice(warmup, s.state, s.llm));
 
   // Task 8.7: scroll hotkeys page through whatever does not fit (the band is only ~150 px tall).
   // Other session actions reach the hint pipeline in 11.7.
