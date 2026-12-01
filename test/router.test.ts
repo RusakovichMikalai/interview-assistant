@@ -108,7 +108,7 @@ async function firstChunk(stream: AsyncIterable<string>): Promise<string> {
 describe("Router mandatory backup (6.6)", () => {
   it("refuses a subscription primary with no backup", async () => {
     const sub = fakeAdapter("sub", "claude-subscription").adapter;
-    const r = new Router({ fast: [sub], deep: [sub], timers: new ManualTimers() });
+    const r = new Router({ chain: [sub], timers: new ManualTimers() });
     expect(() => r.assertStartable()).toThrow(/backup/);
     await expect(r.run(REQ)).rejects.toThrow(/backup/);
   });
@@ -116,7 +116,7 @@ describe("Router mandatory backup (6.6)", () => {
   it("allows a subscription primary with a backup", () => {
     const sub = fakeAdapter("sub", "claude-subscription").adapter;
     const api = fakeAdapter("api").adapter;
-    const r = new Router({ fast: [sub, api], deep: [sub, api], timers: new ManualTimers() });
+    const r = new Router({ chain: [sub, api], timers: new ManualTimers() });
     expect(() => r.assertStartable()).not.toThrow();
   });
 });
@@ -125,13 +125,13 @@ describe("Router primary path (6.5 primary wins)", () => {
   it("returns the primary answer when it is fast", async () => {
     const p = fakeAdapter("p");
     const b = fakeAdapter("b");
-    const r = new Router({ fast: [p.adapter, b.adapter], deep: [p.adapter], timers: new ManualTimers() });
+    const r = new Router({ chain: [p.adapter, b.adapter], timers: new ManualTimers() });
     const run = r.run(REQ);
     await flush();
     p.last.emit("hello");
     const res = await run;
     expect(res.source).toBe("p");
-    expect(b.starts).toBe(0); // no hedge
+    expect(b.starts).toBe(0); // backup idle while the primary answers
     expect(await firstChunk(res.stream)).toBe("hello");
   });
 });
@@ -141,7 +141,7 @@ describe("Router failover on error (6.4)", () => {
     const p = fakeAdapter("p");
     const b = fakeAdapter("b");
     const timers = new ManualTimers();
-    const r = new Router({ fast: [p.adapter, b.adapter], deep: [p.adapter], timers });
+    const r = new Router({ chain: [p.adapter, b.adapter], timers });
     const run = r.run(REQ);
     await flush();
     p.last.fail(new AdapterError("conn")); // no timer advance -> immediate
@@ -158,7 +158,7 @@ describe("Router failover on limit (6.4)", () => {
     const p = fakeAdapter("p");
     const b = fakeAdapter("b");
     const timers = new ManualTimers();
-    const r = new Router({ fast: [p.adapter, b.adapter], deep: [p.adapter], timers });
+    const r = new Router({ chain: [p.adapter, b.adapter], timers });
 
     const run1 = r.run(REQ);
     await flush();
@@ -179,122 +179,6 @@ describe("Router failover on limit (6.4)", () => {
   });
 });
 
-describe("Router hedging (6.5)", () => {
-  it("backup wins the race and the primary is cancelled", async () => {
-    const p = fakeAdapter("p");
-    const b = fakeAdapter("b");
-    const timers = new ManualTimers();
-    const r = new Router({ fast: [p.adapter, b.adapter], deep: [p.adapter], timers });
-    const run = r.run(REQ);
-    await flush();
-    timers.advance(800); // threshold elapsed -> hedge
-    await flush();
-    expect(b.starts).toBe(1);
-    b.last.emit("fast-backup");
-    const res = await run;
-    expect(res.source).toBe("b");
-    expect(p.last.aborted).toBe(true);
-    expect(await firstChunk(res.stream)).toBe("fast-backup");
-  });
-
-  it("primary wins after hedge starts; backup cancelled, no mixing", async () => {
-    const p = fakeAdapter("p");
-    const b = fakeAdapter("b");
-    const timers = new ManualTimers();
-    const r = new Router({ fast: [p.adapter, b.adapter], deep: [p.adapter], timers });
-    const run = r.run(REQ);
-    await flush();
-    timers.advance(800);
-    await flush();
-    p.last.emit("p1"); // primary first
-    const res = await run;
-    expect(res.source).toBe("p");
-    expect(b.last.aborted).toBe(true);
-    p.last.emit("p2");
-    (p.last as unknown as { session: StreamSession }); // keep ref
-    const chunks: string[] = [];
-    const it = res.stream[Symbol.asyncIterator]();
-    chunks.push((await it.next()).value as string); // p1
-    chunks.push((await it.next()).value as string); // p2
-    expect(chunks).toEqual(["p1", "p2"]);
-  });
-});
-
-describe("Router slow demotion (6.4/6.5)", () => {
-  it("marks SLOW after 3 lost races and prefers backup for 5 min", async () => {
-    const p = fakeAdapter("p");
-    const b = fakeAdapter("b");
-    const timers = new ManualTimers();
-    const r = new Router({ fast: [p.adapter, b.adapter], deep: [p.adapter], timers });
-
-    for (let i = 0; i < 3; i++) {
-      const run = r.run(REQ);
-      await flush();
-      timers.advance(800);
-      await flush();
-      b.last.emit(`b${i}`);
-      await run; // backup wins -> primary loses the race
-    }
-    expect(r.health("p")).toBe("SLOW");
-
-    // Next request: backup is primary (p demoted below OK backup).
-    const run = r.run(REQ);
-    await flush();
-    b.last.emit("b-primary");
-    expect((await run).source).toBe("b");
-    expect(p.starts).toBe(3); // p not started as primary on the 4th request
-
-    timers.advance(5 * 60_000);
-    expect(r.health("p")).toBe("OK");
-  });
-});
-
-describe("Router chain switch (6.8)", () => {
-  it("uses the deep chain after switching", async () => {
-    const pf = fakeAdapter("fast-p");
-    const pd = fakeAdapter("deep-p");
-    const r = new Router({ fast: [pf.adapter], deep: [pd.adapter], timers: new ManualTimers() });
-
-    const r1 = r.run(REQ);
-    await flush();
-    pf.last.emit("x");
-    expect((await r1).source).toBe("fast-p");
-
-    r.setChain("deep");
-    const r2 = r.run(REQ);
-    await flush();
-    pd.last.emit("y");
-    expect((await r2).source).toBe("deep-p");
-  });
-});
-
-describe("Router adaptive threshold (6.5)", () => {
-  it("replaces the 800 ms default with the primary p90 once there are enough samples", async () => {
-    const p = fakeAdapter("p");
-    const b = fakeAdapter("b");
-    const timers = new ManualTimers();
-    const r = new Router({ fast: [p.adapter, b.adapter], deep: [p.adapter], timers, ttftWindow: 2 });
-
-    // Two fast primary wins at t=0 -> recorded TTFT = 0 -> p90 = 0.
-    for (let i = 0; i < 2; i++) {
-      const run = r.run(REQ);
-      await flush();
-      p.last.emit(`p${i}`);
-      await firstChunk((await run).stream);
-    }
-
-    // Now threshold is 0: a 1 ms wait already triggers the hedge, which the
-    // default 800 ms would not have.
-    const run = r.run(REQ);
-    await flush();
-    timers.advance(1);
-    await flush();
-    expect(b.starts).toBe(1);
-    b.last.emit("hedged");
-    expect((await run).source).toBe("b");
-  });
-});
-
 async function collectAll(s: AsyncIterable<string>): Promise<string[]> {
   const out: string[] = [];
   for await (const c of s) out.push(c);
@@ -302,8 +186,7 @@ async function collectAll(s: AsyncIterable<string>): Promise<string[]> {
 }
 
 describe("Router sticky fallback (6.10, 6.11)", () => {
-  const stickyRouter = (head: LlmAdapter, fb: LlmAdapter, timers: ManualTimers) =>
-    new Router({ fast: [head, fb], deep: [head, fb], timers, stickyFallback: true });
+  const stickyRouter = (head: LlmAdapter, fb: LlmAdapter, timers: ManualTimers) => new Router({ chain: [head, fb], timers });
 
   it("warning benches the primary for the next turn; this turn still shows it", async () => {
     const head = fakeAdapter("sub", "claude-subscription");
@@ -342,6 +225,8 @@ describe("Router sticky fallback (6.10, 6.11)", () => {
     expect(res1.source).toBe("sub");
     head.last.end();
     await collectAll(res1.stream);
+
+    expect(r.health("sub")).toBe("SLOW");
 
     const run2 = r.run(REQ);
     await flush();
@@ -392,7 +277,7 @@ describe("Router sticky fallback (6.10, 6.11)", () => {
     expect((await run2).source).toBe("fb");
   });
 
-  it("does not bench a fast, un-warned primary (hedging stays disabled on the chain)", async () => {
+  it("does not bench a fast, un-warned primary (no hedging: the backup never starts)", async () => {
     const head = fakeAdapter("sub", "claude-subscription");
     const fb = fakeAdapter("fb");
     const timers = new ManualTimers();
@@ -411,5 +296,42 @@ describe("Router sticky fallback (6.10, 6.11)", () => {
     await flush();
     head.last.emit("ok2");
     expect((await run2).source).toBe("sub"); // primary kept
+  });
+});
+
+describe("Router single chain order (11.5b)", () => {
+  it("tries backups in list order and sinks a benched profile to the back", async () => {
+    const p = fakeAdapter("p");
+    const b1 = fakeAdapter("b1");
+    const b2 = fakeAdapter("b2");
+    const r = new Router({ chain: [p.adapter, b1.adapter, b2.adapter], timers: new ManualTimers() });
+    expect(r.chainProfileIds()).toEqual(["p", "b1", "b2"]);
+
+    const run1 = r.run(REQ);
+    await flush();
+    p.last.fail(new AdapterError("down"));
+    await flush();
+    b1.last.fail(new AdapterError("down too"));
+    await flush();
+    expect(b2.starts).toBe(1);
+    b2.last.emit("b2-ans");
+    expect((await run1).source).toBe("b2");
+  });
+
+  it("rejects when every profile fails on the same turn", async () => {
+    const p = fakeAdapter("p");
+    const b = fakeAdapter("b");
+    const r = new Router({ chain: [p.adapter, b.adapter], timers: new ManualTimers() });
+    const run = r.run(REQ);
+    const caught = run.catch((e: Error) => e);
+    await flush();
+    p.last.fail(new AdapterError("x"));
+    await flush();
+    b.last.fail(new AdapterError("y"));
+    expect(await caught).toBeInstanceOf(Error);
+  });
+
+  it("refuses an empty chain", () => {
+    expect(() => new Router({ chain: [], timers: new ManualTimers() })).toThrow(/primary/);
   });
 });

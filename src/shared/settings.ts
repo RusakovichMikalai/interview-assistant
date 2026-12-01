@@ -6,7 +6,6 @@
 export type UsageMode = "all-in-one" | "host" | "viewer" | "viewer-solo";
 export type Language = "ru" | "en";
 export type AdapterKind = "anthropic" | "openai-compatible" | "claude-subscription";
-export type ProfileRole = "fast" | "deep";
 
 export interface LlmProfile {
   id: string;
@@ -14,7 +13,8 @@ export interface LlmProfile {
   adapter: AdapterKind;
   baseUrl?: string;
   model?: string;
-  role: ProfileRole;
+  /** Used in the next interview; inactive profiles keep their key but stay out of the chain. */
+  active: boolean;
   /** Reference to a secret stored in the OS keychain, never the key itself. */
   keyRef?: string;
 }
@@ -22,7 +22,6 @@ export interface LlmProfile {
 export interface Hotkeys {
   toggleHide: string;
   triggerHint: string;
-  switchChain: string;
 }
 
 /** Linux-only capture-free band (task 8.5): xrandr name of the monitor under the
@@ -37,10 +36,9 @@ export interface Settings {
   language: Language;
   profiles: LlmProfile[];
   hotkeys: Hotkeys;
-  /** Profile used as the backup when the primary has problems; mandatory when a
-   *  subscription profile is primary. Its presence turns on sticky fallback
-   *  (spec 6.9). */
-  fallbackProfileId?: string;
+  /** Active profile that starts the chain; the other active profiles follow in
+   *  list order as backups (task 11.5b). */
+  primaryProfileId?: string;
   shareBand: ShareBandSettings;
 }
 
@@ -51,7 +49,6 @@ export const DEFAULT_SETTINGS: Settings = {
   hotkeys: {
     toggleHide: "CommandOrControl+Shift+H",
     triggerHint: "CommandOrControl+Shift+Space",
-    switchChain: "CommandOrControl+Shift+C",
   },
   shareBand: { monitor: null, height: 150 },
 };
@@ -66,9 +63,9 @@ export function normalizeSettings(raw: unknown): Settings {
     mode: MODES.includes(r.mode as UsageMode) ? (r.mode as UsageMode) : DEFAULT_SETTINGS.mode,
     language: LANGS.includes(r.language as Language) ? (r.language as Language) : DEFAULT_SETTINGS.language,
     profiles: Array.isArray(r.profiles) ? r.profiles.map(normalizeProfile) : [],
-    hotkeys: { ...DEFAULT_SETTINGS.hotkeys, ...(r.hotkeys ?? {}) },
+    hotkeys: { toggleHide: r.hotkeys?.toggleHide ?? DEFAULT_SETTINGS.hotkeys.toggleHide, triggerHint: r.hotkeys?.triggerHint ?? DEFAULT_SETTINGS.hotkeys.triggerHint },
     shareBand: normalizeShareBand(r.shareBand),
-    ...(typeof r.fallbackProfileId === "string" ? { fallbackProfileId: r.fallbackProfileId } : {}),
+    ...(typeof r.primaryProfileId === "string" ? { primaryProfileId: r.primaryProfileId } : {}),
   };
 }
 
@@ -82,6 +79,6 @@ function normalizeShareBand(b: Partial<ShareBandSettings> | undefined): ShareBan
 
 function normalizeProfile(p: LlmProfile): LlmProfile {
   // Strip any stray secret-looking fields so they can never be persisted.
-  const { id, name, adapter, baseUrl, model, role, keyRef } = p;
-  return { id, name, adapter, baseUrl, model, role, keyRef };
+  const { id, name, adapter, baseUrl, model, active, keyRef } = p;
+  return { id, name, adapter, baseUrl, model, active: active === true, keyRef };
 }

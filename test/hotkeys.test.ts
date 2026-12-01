@@ -20,7 +20,7 @@ describe("focus-free global hotkeys (8.3)", () => {
   });
 
   it("flags a missing binding and a duplicate accelerator", () => {
-    const bad = { ...DEFAULT_BINDINGS, hint: "", "chain-fast": DEFAULT_BINDINGS["chain-deep"] } as HotkeyBindings;
+    const bad = { ...DEFAULT_BINDINGS, hint: "", "scroll-up": DEFAULT_BINDINGS["scroll-down"] } as HotkeyBindings;
     const errors = validateBindings(bad);
     expect(errors.some((e) => e.includes("missing binding for hint"))).toBe(true);
     expect(errors.some((e) => e.includes("duplicate accelerator"))).toBe(true);

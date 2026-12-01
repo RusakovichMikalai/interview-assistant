@@ -8,7 +8,7 @@ New project, see `proposal.md`. One desktop app that captures interview audio, t
 - One codebase for Windows, macOS, Linux; usage mode chosen in settings.
 - Role separation by channel (mic = candidate, system output = interviewer), no voice-based guessing in the main modes.
 - Local, streaming STT with one specialized model per language (RU, EN).
-- Pluggable LLM providers, including the user's Claude Pro/Max subscription with automatic API failover and hedging.
+- Pluggable LLM providers, including the user's Claude Pro/Max subscription with automatic sequential failover along a user-ordered chain of models.
 - Window excluded from capture on Windows and macOS; on Linux (X11) the window is kept out of the shared area (D8, Linux only); HOST + VIEWER for Wayland and proctored setups.
 
 **Non-Goals:**
@@ -68,28 +68,24 @@ HR audio -> VAD -> partial STT --300 ms silence--> speculative LLM request
 - Trigger modes: hotkey, every HR turn, questions only (model returns `NONE` for non-questions).
 
 ### D6. LLM profiles and router
-- Profile: name, adapter (`anthropic`, `openai-compatible`, `claude-subscription`), baseURL, model id, key ref, role (fast/deep). Keys stored with Electron `safeStorage`; config holds only a reference.
-- Presets: Claude fast `claude-haiku-5-5` (low effort), Claude deep `claude-sonnet-5-5` / `claude-opus-5-5`, DeepSeek, Groq, Cerebras, OpenRouter, Ollama `http://localhost:11434/v1`, Custom.
-- Router chain: primary -> backup -> optional backup 2 (Ollama). Health per profile: OK, SLOW, LIMITED (until reset), DOWN.
-  - Limit error -> LIMITED until reset (15 min default), route to backup, probe after reset.
-  - Crash / network error -> DOWN, route immediately, restart in background.
-  - No first token within threshold -> hedge: start backup in parallel; first token wins, loser aborted; streams never mixed.
-  - Threshold: 800 ms at start, then p90 of last 20 primary TTFTs, capped at 1500 ms.
-  - 3 lost races in a row -> SLOW for 5 min, backup becomes primary.
-- Prompt caching enabled on the backup profile so hedged requests stay cheap.
-- Sticky fallback (overrides hedging on the chain when a fallback profile is set): sequential, not parallel. The primary keeps the current turn; a trigger benches it for the rest of the session (cleared only by restart).
+- Profile: name, adapter (`anthropic`, `openai-compatible`, `claude-subscription`), baseURL, model id, key ref, `active` flag. Keys stored with Electron `safeStorage`; config holds only a reference. Profiles are kept in a user-ordered list; settings hold `primaryProfileId`.
+- Presets: Claude Haiku (API) `claude-haiku-5-5` (low effort), Claude Sonnet (API) `claude-sonnet-5-5`, Claude Opus (API) `claude-opus-5-5`, Claude subscription (no key, owners-only notice; the profile model goes to the CLI as `--model`), DeepSeek, Groq, Cerebras, OpenRouter, Ollama `http://localhost:11434/v1`, Custom.
+- One chain per session: the primary, then the other active profiles in list order. Inactive profiles are stored but never used. No primary -> "Start interview" disabled with the reason. A backup is optional: with one profile, its failure shows the error in the hint. Health per profile: OK, SLOW, LIMITED, DOWN.
+- Connection check: an active profile is checked (one short request, as "Test") when activated, when the LLM tab opens and when its key or model changes; "Test" re-runs it. Row states: "checking…", green "checked", error text. Primary checking or failed -> "Start interview" disabled, reason asks to pick another primary or fix the key. Failed backup -> warning under Start, the backup stays in the chain (the failure may be transient).
+- Sequential failover (the only router mode): requests run one at a time; a trigger benches the current profile for the rest of the session (cleared only by restart; a benched profile sinks to the back of the chain) and the next active profile in list order becomes current.
   - Triggers: any error, usage limit, near-limit warning from the subscription, or first token slower than the slow threshold (5 s).
-  - First token < abort threshold (10 s) -> show the primary answer this turn; if a warning was seen or TTFT > 5 s, bench and start the next turn on the fallback.
-  - No first token by 10 s, or an error -> same-turn failover to the fallback, bench the primary.
-  - Chosen for the subscription-primary case: the user wants the first answer to come from the subscription, then a clean switch, over hedging every turn.
-- Alternative: hedging for every chain. Doubles API spend on slow periods and, with a subscription primary, the fast backup wins turn 1 so the subscription is never actually used. Kept for API-only chains without a sticky fallback; sticky fallback preferred when a fallback profile is set.
+  - First token < abort threshold (10 s) -> show the answer this turn; if a warning was seen or TTFT > 5 s, bench and start the next turn on the next profile.
+  - No first token by 10 s, an error or a limit -> same-turn failover to the next profile, bench the current one.
+  - Every profile fails on the same turn -> the hint shows the error and the notification window raises an alert.
+  - Chosen so the subscription primary really answers first, then a clean switch, with one paid request per turn.
+- Alternative: hedging (parallel request to the backup after an adaptive 800-1500 ms threshold, first token wins, SLOW after 3 lost races) and fast/deep chains with a hotkey switch. Rejected by the user on 2026-12-01: hedging doubles API spend on slow periods and lets the fast backup win over a subscription primary; one chain is simpler to set up and to use in an interview.
 
 ### D7. Claude subscription adapter
 - Uses the locally installed Claude Code CLI logged in with Pro/Max. One warm long-lived process: `claude -p --input-format stream-json --output-format stream-json`, tools disabled, custom short system prompt.
 - Streams token deltas: `--include-partial-messages`, text read from `stream_event` / `content_block_delta` / `text_delta`. Without the flag the CLI emits the whole `assistant` message only at completion, so the measured "TTFT" was the full answer time (warm 3.0-4.1 s). With deltas, warm first token is 0.6-0.9 s, cold 2.2 s (2026-11-30, scripts/subscription-duration.mjs PARTIAL=1). The final `assistant` event is ignored for a turn that already streamed deltas (no duplicate text).
 - Warm-up: the first turn of a process pays CLI start plus a cold API call (~2.2 s to first token, ~5-6 s total). Before the interview the user warms the session: the adapter spawns the process and sends one short ping turn whose reply is discarded. Until warm-up completes, the overlay shows a notice "warm up the session before the interview" with a warm-up action; it turns into a ready state after the ping turn ends. Costs one tiny subscription turn per session.
 - Child env drops `ANTHROPIC_API_KEY`, otherwise the CLI would bill the API key.
-- Login status is checked at startup; option disabled when the CLI is missing or logged out.
+- Login status is shown by the connection check of the subscription profile (missing CLI or logged out -> error text, Start blocked when it is the primary).
 - Alternative: Agent SDK with claude.ai login inside the app. Not allowed for third-party products. Rejected.
 - Alternative: no subscription support. Rejected per user requirement.
 
@@ -123,7 +119,7 @@ HR audio -> VAD -> partial STT --300 ms silence--> speculative LLM request
 - [macOS 15+ may ignore `sharingType = .none` for ScreenCaptureKit captures] -> Self-check on every session start; if visible, warn and recommend HOST + VIEWER.
 - [Subscription adapter violates terms if distributed] -> Personal-use build flag; off by default; not shipped in public builds.
 - [CLI limit error format and reset time undocumented] -> Spike; default 15 min LIMITED when reset time is unknown.
-- [CLI TTFT may be higher than API] -> Hedge with adaptive threshold; source shown per hint.
+- [CLI TTFT may be higher than API] -> Warm-up before the interview; a first token slower than 5 s benches it in favor of the next profile; source shown per hint.
 - [T-one not supported by sherpa-onnx] -> Fallback to GigaAM v3.
 - [Chromium/Electron may not see Linux monitor sources] -> Native PipeWire addon.
 - [Linux: interviewer asks to share the whole monitor, which includes the band] -> Share the other physical monitor where possible. No panic-hide: the user wants the hints visible at all times, so the hide toggle does nothing in the band.
@@ -132,7 +128,7 @@ HR audio -> VAD -> partial STT --300 ms silence--> speculative LLM request
 - [Linux: the pointer barrier locks the mouse out of the band] -> Quit and all session actions have global hotkeys; mouse work waits for the later "Setup" mode.
 - [Corporate Wi-Fi isolates clients: no mDNS, no direct TCP] -> Direct cable between HOST and VIEWER; VIEWER-SOLO when no cable.
 - [Speaker echo mislabels roles] -> AEC with loopback reference; headphones recommended in pre-check.
-- [Hedging doubles API spend on slow periods] -> Accepted by user; prompt caching on backup.
+- [Sequential failover waits up to 10 s when the current profile hangs] -> Accepted by user over hedging to keep one paid request per turn.
 - [Use may break interview or employer rules, proctoring may detect the app] -> Notice in onboarding; no anti-proctoring features.
 
 ## Migration Plan

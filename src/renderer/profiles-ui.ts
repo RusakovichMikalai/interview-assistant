@@ -14,11 +14,17 @@ export interface ProfileView {
   model: string;
   /** A key is stored in main; the key itself never reaches the renderer. */
   hasKey?: boolean;
+  /** In the next interview's chain (task 11.5b). */
+  active?: boolean;
+  /** Starts the chain; only an active profile can be primary. */
+  primary?: boolean;
 }
 
 /** User-facing preset choices for the "Add" dropdown (mirrors PRESETS ids/labels). */
 export const PRESET_CHOICES: readonly { id: string; label: string }[] = [
-  { id: "claude", label: "Claude" },
+  { id: "claude-haiku", label: "Claude Haiku" },
+  { id: "claude-sonnet", label: "Claude Sonnet" },
+  { id: "claude-opus", label: "Claude Opus" },
   { id: "deepseek", label: "DeepSeek" },
   { id: "groq", label: "Groq" },
   { id: "cerebras", label: "Cerebras" },
@@ -33,18 +39,21 @@ export interface ProfileCallbacks {
   onEdit(id: string, patch: { name?: string; model?: string; apiKey?: string }): void;
   onTest(id: string): void;
   onDelete(id: string): void;
+  onActive(id: string, on: boolean): void;
+  onPrimary(id: string): void;
+  /** -1 moves the profile up the list (earlier in the chain), 1 down. */
+  onMove(id: string, by: -1 | 1): void;
 }
 
 export interface AddInput {
   presetId: string;
   /** Empty string when the user leaves it to the preset default. */
   model: string;
-  role: "fast" | "deep";
   /** Empty string when no key is entered (local Ollama). */
   apiKey: string;
 }
 
-/** Paint the "Add from preset" row (preset, model, role, API key) and wire it. */
+/** Paint the "Add from preset" row (preset, model, API key) and wire it. */
 export function renderAddRow(el: HTMLElement, onAdd: (input: AddInput) => void): void {
   const select = document.createElement("select");
   select.className = "preset";
@@ -52,9 +61,6 @@ export function renderAddRow(el: HTMLElement, onAdd: (input: AddInput) => void):
   const model = document.createElement("input");
   model.className = "model";
   model.placeholder = "model (optional)";
-  const role = document.createElement("select");
-  role.className = "role";
-  role.append(new Option("fast", "fast"), new Option("deep", "deep"));
   const key = document.createElement("input");
   key.className = "key";
   key.type = "password";
@@ -65,20 +71,53 @@ export function renderAddRow(el: HTMLElement, onAdd: (input: AddInput) => void):
   add.className = "add";
   add.textContent = "Add";
   add.addEventListener("click", () => {
-    onAdd({ presetId: select.value, model: model.value.trim(), role: role.value as AddInput["role"], apiKey: key.value.trim() });
+    onAdd({ presetId: select.value, model: model.value.trim(), apiKey: key.value.trim() });
     key.value = ""; // the key does not linger in the page
   });
-  el.replaceChildren(select, model, role, key, add);
+  el.replaceChildren(select, model, key, add);
 }
 
-/** Paint one row per profile, each with inline name/model edit, a Test button
- *  (with a result slot) and a Delete button. */
+/** Paint one row per profile in chain order, each with move up/down buttons, an
+ *  "active" checkbox, a primary radio (active profiles only), inline name/model/key
+ *  edit, a Test button (with a result slot) and a Delete button. */
 export function renderProfileList(el: HTMLElement, profiles: ProfileView[], cb: ProfileCallbacks): void {
   el.replaceChildren(
-    ...profiles.map((p) => {
+    ...profiles.map((p, i) => {
       const row = document.createElement("div");
       row.className = "profile";
       row.dataset.id = p.id;
+
+      const button = (cls: string, text: string, label: string, onClick: () => void, disabled = false): HTMLButtonElement => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = cls;
+        b.textContent = text;
+        b.title = label;
+        b.setAttribute("aria-label", label);
+        b.disabled = disabled;
+        b.addEventListener("click", onClick);
+        return b;
+      };
+      const up = button("up", "\u2191", "Move up", () => cb.onMove(p.id, -1), i === 0);
+      const down = button("down", "\u2193", "Move down", () => cb.onMove(p.id, 1), i === profiles.length - 1);
+
+      const active = document.createElement("input");
+      active.type = "checkbox";
+      active.className = "active";
+      active.checked = !!p.active;
+      active.title = "Use in the next interview";
+      active.setAttribute("aria-label", `Active: ${p.name}`);
+      active.addEventListener("change", () => cb.onActive(p.id, active.checked));
+
+      const primary = document.createElement("input");
+      primary.type = "radio";
+      primary.name = "profile-primary";
+      primary.className = "primary";
+      primary.checked = !!p.primary;
+      primary.disabled = !p.active;
+      primary.title = "Primary model";
+      primary.setAttribute("aria-label", `Primary: ${p.name}`);
+      primary.addEventListener("change", () => primary.checked && cb.onPrimary(p.id));
 
       const name = document.createElement("input");
       name.className = "name";
@@ -115,42 +154,12 @@ export function renderProfileList(el: HTMLElement, profiles: ProfileView[], cb: 
       const result = document.createElement("span");
       result.className = "result";
 
-      const del = document.createElement("button");
-      del.type = "button";
-      del.className = "delete";
-      del.textContent = "Delete";
-      del.addEventListener("click", () => cb.onDelete(p.id));
+      const del = button("delete", "Delete", `Delete ${p.name}`, () => cb.onDelete(p.id));
 
-      row.append(name, type, model, key, test, result, del);
+      row.append(up, down, active, primary, name, type, model, key, test, result, del);
       return row;
     }),
   );
-}
-
-/** Paint the "Fallback model" picker and wire it. One shared fallback across both
- *  chains (matches buildRouter's shortcut); its presence turns on sticky fallback.
- *  onChange gets the chosen profile id, or undefined for the "(none)" option. */
-export function renderFallbackSelect(
-  el: HTMLElement,
-  profiles: ProfileView[],
-  current: string | undefined,
-  onChange: (id: string | undefined) => void,
-): void {
-  const select = document.createElement("select");
-  select.className = "fallback";
-  const none = document.createElement("option");
-  none.value = "";
-  none.textContent = "(none)";
-  select.append(none);
-  for (const p of profiles) {
-    const opt = document.createElement("option");
-    opt.value = p.id;
-    opt.textContent = p.name;
-    select.append(opt);
-  }
-  select.value = current ?? "";
-  select.addEventListener("change", () => onChange(select.value || undefined));
-  el.replaceChildren(select);
 }
 
 /** Show a profile's TTFT in ms, or the error text, in its row's result slot. */

@@ -14,6 +14,7 @@ import { normalizeSettings, type Settings } from "../shared/settings";
 import { SecretStore, electronEncryptor } from "./secret-store";
 import { Profiles, type NewProfile, type ProfileEdit } from "./profiles";
 import { realClaudeSpawn } from "./llm/adapters/claude-subscription";
+import { startBlocker } from "./llm/presets";
 
 // Entry for the Electron main process. Owns the hint window, the settings store
 // and the STT utility process. This is skeleton wiring; features land in later
@@ -149,8 +150,6 @@ function registerSessionHotkeys(win: BrowserWindow, inBand = false): void {
 
   const failed = registerHotkeys(globalShortcut, DEFAULT_BINDINGS, {
     hint: pipeline("hint"),
-    "chain-fast": pipeline("chain-fast"),
-    "chain-deep": pipeline("chain-deep"),
     "scroll-up": pipeline("scroll-up"),
     "scroll-down": pipeline("scroll-down"),
     "toggle-hide": () => void toggleHide?.(),
@@ -173,8 +172,11 @@ function startSttProcess(): void {
 // ALL-IN-ONE, the capture-protected overlay elsewhere; the Settings window hides.
 function startInterview(): void {
   if (shell.state === "interview" || !store) return;
-  shell.state = "interview";
   const s = store.get();
+  // The renderer disables the button too; this guards a stray call (task 11.5b).
+  const blocker = startBlocker(s);
+  if (blocker) throw new Error(blocker);
+  shell.state = "interview";
   const band = shareBand && s.mode === "all-in-one" && hostPlatform() === "linux" ? shareBand.start(s.shareBand) : undefined;
   const win = createWindow(band);
   interviewWin = win;
@@ -253,7 +255,9 @@ ipcMain.handle("profile-test", (_e, id: string) => loaded().test(id));
 ipcMain.handle("profile-add", shell.lockedInInterview((_e: unknown, input: NewProfile) => loaded().add(input)));
 ipcMain.handle("profile-edit", shell.lockedInInterview((_e: unknown, id: string, patch: ProfileEdit) => loaded().edit(id, patch)));
 ipcMain.handle("profile-delete", shell.lockedInInterview((_e: unknown, id: string) => loaded().remove(id)));
-ipcMain.handle("profile-fallback", shell.lockedInInterview((_e: unknown, id?: string) => loaded().setFallback(id)));
+ipcMain.handle("profile-active", shell.lockedInInterview((_e: unknown, id: string, on: boolean) => loaded().setActive(id, on)));
+ipcMain.handle("profile-primary", shell.lockedInInterview((_e: unknown, id: string) => loaded().setPrimary(id)));
+ipcMain.handle("profile-move", shell.lockedInInterview((_e: unknown, id: string, by: number) => loaded().move(id, by)));
 
 app.on("will-quit", () => {
   globalShortcut.unregisterAll();

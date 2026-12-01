@@ -1,4 +1,4 @@
-import type { LlmProfile, ProfileRole, Settings } from "../../shared/settings";
+import type { LlmProfile, Settings } from "../../shared/settings";
 import type { LlmAdapter, LlmRequest } from "../../shared/llm";
 import { anthropicAdapter, openaiCompatibleAdapter } from "./adapters/http";
 import { claudeSubscriptionAdapter, type SpawnFn } from "./adapters/claude-subscription";
@@ -24,7 +24,9 @@ export interface Preset {
 
 // Model defaults follow design D6. Ollama uses the local OpenAI-compatible endpoint.
 export const PRESETS: readonly Preset[] = [
-  { id: "claude", label: "Claude", adapter: "anthropic", model: "claude-haiku-5-5" },
+  { id: "claude-haiku", label: "Claude Haiku", adapter: "anthropic", model: "claude-haiku-5-5" },
+  { id: "claude-sonnet", label: "Claude Sonnet", adapter: "anthropic", model: "claude-sonnet-5-5" },
+  { id: "claude-opus", label: "Claude Opus", adapter: "anthropic", model: "claude-opus-5-5" },
   { id: "deepseek", label: "DeepSeek", adapter: "openai-compatible", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat" },
   { id: "groq", label: "Groq", adapter: "openai-compatible", baseUrl: "https://api.groq.com/openai/v1", model: "llama-3.3-70b-versatile" },
   { id: "cerebras", label: "Cerebras", adapter: "openai-compatible", baseUrl: "https://api.cerebras.ai/v1", model: "llama-3.3-70b" },
@@ -45,7 +47,6 @@ function newId(): string {
 export interface ProfileFromPreset {
   presetId: string;
   name?: string;
-  role: ProfileRole;
   /** Overrides the preset default; required for presets that ship an empty model. */
   model?: string;
   keyRef?: string;
@@ -61,7 +62,7 @@ export function profileFromPreset(input: ProfileFromPreset): LlmProfile {
     adapter: preset.adapter,
     baseUrl: preset.baseUrl || undefined,
     model: (input.model ?? preset.model) || undefined,
-    role: input.role,
+    active: false,
     keyRef: input.keyRef,
   };
 }
@@ -117,31 +118,29 @@ export function adapterFromProfile(p: LlmProfile, deps: AdapterDeps = {}): LlmAd
   }
 }
 
-// --- Session wiring: build the router from saved settings (spec 6.13) ---
-// Each role's profiles become that chain's primaries in list order; the
-// designated fallback profile is appended as the shared backup and turns on
-// sticky fallback. shortcut: one cross-chain fallback and role order as chain
-// order; upgrade to a per-chain fallback picker when the settings UI grows one.
+// --- Session wiring: build the router from saved settings (task 11.5b) ---
+/** Active profile ids in chain order: the primary first, then the other active
+ *  profiles in list order. Empty when no active primary is set. */
+export function chainIds(settings: Settings): string[] {
+  const active = settings.profiles.filter((p) => p.active);
+  const primary = active.find((p) => p.id === settings.primaryProfileId);
+  return primary ? [primary.id, ...active.filter((p) => p !== primary).map((p) => p.id)] : [];
+}
+
+/** Why an interview cannot start with these settings, or undefined when it can. */
+export function startBlocker(settings: Settings): string | undefined {
+  const ids = chainIds(settings);
+  if (ids.length === 0) return "Choose a primary model on the LLM tab";
+  const primary = settings.profiles.find((p) => p.id === ids[0]);
+  if (primary?.adapter === "claude-subscription" && ids.length < 2) {
+    return "A subscription primary needs at least one active backup model";
+  }
+  return undefined;
+}
+
 export function buildRouter(settings: Settings, timers: Timers, deps: AdapterDeps = {}): Router {
-  const adapters = new Map<string, LlmAdapter>();
-  const adapterFor = (p: LlmProfile): LlmAdapter => {
-    let a = adapters.get(p.id);
-    if (!a) {
-      a = adapterFromProfile(p, deps);
-      adapters.set(p.id, a);
-    }
-    return a;
-  };
-  const fallbackProfile = settings.profiles.find((p) => p.id === settings.fallbackProfileId);
-  const fallback = fallbackProfile ? adapterFor(fallbackProfile) : undefined;
-  const chainFor = (role: ProfileRole): LlmAdapter[] => {
-    const list = settings.profiles
-      .filter((p) => p.role === role && p.id !== settings.fallbackProfileId)
-      .map(adapterFor);
-    if (fallback) list.push(fallback);
-    return list;
-  };
-  return new Router({ fast: chainFor("fast"), deep: chainFor("deep"), timers, stickyFallback: !!fallback });
+  const byId = new Map(settings.profiles.map((p) => [p.id, p]));
+  return new Router({ chain: chainIds(settings).map((id) => adapterFromProfile(byId.get(id)!, deps)), timers });
 }
 
 // --- "Test" button: time to first token, or the error text ---

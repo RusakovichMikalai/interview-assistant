@@ -62,7 +62,12 @@ export class SecretStore {
 // in the electron module.
 export function electronEncryptor(): Encryptor {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
-  const { safeStorage } = require("electron") as typeof import("electron");
+  const { app, safeStorage } = require("electron") as typeof import("electron");
+  // Only an explicit --password-store=basic (no keyring, e.g. CI under xvfb) opts into
+  // Chromium's obfuscated plain-text backend; without the switch no keyring means no save.
+  if (process.platform === "linux" && app.commandLine.getSwitchValue("password-store") === "basic") {
+    safeStorage.setUsePlainTextEncryption(true);
+  }
   return {
     isAvailable: () => safeStorage.isEncryptionAvailable(),
     encryptString: (p) => safeStorage.encryptString(p),

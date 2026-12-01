@@ -54,10 +54,10 @@ it("opens in Settings with the Interview tab first", async () => {
 });
 
 // Task 6.1: the provider-profile CRUD UI must paint in the real window - the
-// preset dropdown (seven choices) and the "Add" control, now in the LLM tab.
+// preset dropdown (nine choices) and the "Add" control, now in the LLM tab.
 it("paints the provider-profile add row with the preset choices", async () => {
   await tab(page, "llm");
-  await expect.poll(() => page.locator("#profiles-add select.preset option").count()).toBe(7);
+  await expect.poll(() => page.locator("#profiles-add select.preset option").count()).toBe(9);
   expect(await page.locator("#profiles-add button.add").textContent()).toBe("Add");
 });
 
@@ -67,7 +67,10 @@ it("adds a profile with a key that never reaches the renderer", async () => {
   await page.locator("#profiles-add select.preset").selectOption("deepseek");
   await page.locator("#profiles-add input.key").fill(KEY);
   await page.locator("#profiles-add button.add").click();
-  await expect.poll(() => page.locator("#profiles-list .profile input.name").inputValue()).toBe("DeepSeek");
+  // On failure the poll shows the tab's "Not saved: ..." status instead of a bare timeout.
+  await expect
+    .poll(async () => (await page.locator("#profiles-list .profile").count()) ? page.locator("#profiles-list .profile input.name").inputValue() : page.locator(".profiles-status").textContent())
+    .toBe("DeepSeek");
   expect(await page.locator("#profiles-add input.key").inputValue()).toBe("");
   expect(await rendererPayloads(page)).not.toContain(KEY);
   expect(await page.content()).not.toContain(KEY);
@@ -103,6 +106,31 @@ it("screenshots the launched window", async () => {
   const shot = resolve(__dirname, "screenshots", "launch.png");
   mkdirSync(dirname(shot), { recursive: true });
   await page.screenshot({ path: shot });
+});
+
+// Task 11.5b: Start waits for a primary; the chain is the active profiles in list order.
+const rows = (p: Page) => p.locator("#profiles-list .profile");
+const rowNames = (p: Page) => rows(p).locator("input.name").evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value));
+
+it("disables Start with the reason until an active primary is chosen", async () => {
+  await tab(page, "interview");
+  const start = page.locator('#tab-panels [data-tab="interview"] button.start');
+  await expect.poll(() => start.isDisabled()).toBe(true);
+  expect(await page.locator(".start-blocker").textContent()).toMatch(/primary/);
+
+  await tab(page, "llm");
+  await page.locator("#profiles-add select.preset").selectOption("ollama");
+  await page.locator("#profiles-add button.add").click();
+  await expect.poll(() => rows(page).count()).toBe(2);
+  await rows(page).nth(1).locator("input.active").click(); // first active profile becomes primary
+  await expect.poll(() => rows(page).nth(1).locator("input.primary").isChecked()).toBe(true);
+  expect(await rows(page).nth(0).locator("input.primary").isDisabled()).toBe(true); // inactive cannot be primary
+  await rows(page).nth(1).locator("button.up").click();
+  await expect.poll(() => rowNames(page)).toEqual(["Ollama (local)", "DeepSeek"]);
+
+  await tab(page, "interview");
+  await expect.poll(() => start.isDisabled()).toBe(false);
+  expect(await page.locator(".start-blocker").textContent()).toBe("");
 });
 
 // Task 11.10: Start interview opens the hint window, hides Settings and locks settings.
@@ -205,8 +233,11 @@ it("shows the saved General setting after a restart", async () => {
   await expect.poll(() => page.locator('select[name="language"]').inputValue()).toBe("en");
 });
 
-it("shows the saved profile after a restart, still without its key", async () => {
+it("shows the saved profiles after a restart in order, with active and primary, still without keys", async () => {
   await tab(page, "llm");
-  await expect.poll(() => page.locator("#profiles-list .profile input.model").inputValue()).toBe("deepseek-chat");
+  await expect.poll(() => rowNames(page)).toEqual(["Ollama (local)", "DeepSeek"]);
+  expect(await rows(page).nth(0).locator("input.primary").isChecked()).toBe(true);
+  expect(await rows(page).nth(1).locator("input.active").isChecked()).toBe(false);
+  expect(await rows(page).nth(1).locator("input.model").inputValue()).toBe("deepseek-chat");
   expect(await rendererPayloads(page)).not.toContain(KEY);
 });

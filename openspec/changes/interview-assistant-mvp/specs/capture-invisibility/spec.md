@@ -69,7 +69,7 @@ When hiding is on, the window SHALL be absent from the taskbar/dock and the wind
 - **THEN** mouse clicks pass to the window underneath
 
 ### Requirement: Focus-free control
-All in-session actions (request hint, switch fast/deep, scroll hints, toggle hiding, click-through, quit) SHALL be available through global hotkeys that do not move focus away from the call application.
+All in-session actions (request hint, scroll hints, toggle hiding, click-through, quit) SHALL be available through global hotkeys that do not move focus away from the call application.
 
 #### Scenario: Hint by hotkey
 - **WHEN** the user presses the hint hotkey while the call window is focused

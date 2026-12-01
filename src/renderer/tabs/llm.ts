@@ -1,7 +1,9 @@
-// LLM tab: provider profiles (task 6.1) persisted in main over IPC (task 11.5).
-// Main returns the profile list after every change; no call returns an API key.
+// LLM tab: provider profiles (task 6.1) persisted in main over IPC (task 11.5),
+// ordered into one chain with active flags and a primary (task 11.5b). Main
+// returns the profile list after every change; no call returns an API key.
 import type { ProfileList } from "../bridge.js";
-import { renderAddRow, renderFallbackSelect, renderProfileList, renderTestResult, type ProfileView } from "../profiles-ui.js";
+import { renderAddRow, renderProfileList, renderTestResult, type ProfileView } from "../profiles-ui.js";
+import { PROFILES_EVENT } from "./interview.js";
 
 export const llmTab = {
   id: "llm",
@@ -11,15 +13,13 @@ export const llmTab = {
     addRow.id = "profiles-add";
     const list = document.createElement("div");
     list.id = "profiles-list";
-    const fallbackLabel = document.createElement("label");
-    fallbackLabel.textContent = "Fallback model ";
-    const fallback = document.createElement("span");
-    fallback.id = "profiles-fallback";
-    fallbackLabel.append(fallback);
+    const legend = document.createElement("p");
+    legend.className = "muted";
+    legend.textContent = "Checked models join the next interview: the primary answers first, the others back it up in list order.";
     const status = document.createElement("div");
     status.className = "profiles-status muted";
     status.setAttribute("role", "status");
-    el.replaceChildren(addRow, list, fallbackLabel, status);
+    el.replaceChildren(addRow, legend, list, status);
 
     const app = window.app;
     if (!app) return;
@@ -28,16 +28,27 @@ export const llmTab = {
     };
     const show = (l: ProfileList): void => {
       status.textContent = "";
-      const views: ProfileView[] = l.profiles.map((p) => ({ id: p.id, name: p.name, type: `${p.adapter} (${p.role})`, model: p.model, hasKey: p.hasKey }));
+      window.dispatchEvent(new CustomEvent(PROFILES_EVENT, { detail: l }));
+      const views: ProfileView[] = l.profiles.map((p) => ({
+        id: p.id,
+        name: p.name,
+        type: p.adapter,
+        model: p.model,
+        hasKey: p.hasKey,
+        active: p.active,
+        primary: p.primary,
+      }));
       renderProfileList(list, views, {
         onEdit: (id, patch) => void app.invoke("profile-edit", id, patch).then(show, fail),
         onDelete: (id) => void app.invoke("profile-delete", id).then(show, fail),
+        onActive: (id, on) => void app.invoke("profile-active", id, on).then(show, fail),
+        onPrimary: (id) => void app.invoke("profile-primary", id).then(show, fail),
+        onMove: (id, by) => void app.invoke("profile-move", id, by).then(show, fail),
         onTest: (id) => {
           const row = list.querySelector<HTMLElement>(`.profile[data-id="${CSS.escape(id)}"]`);
           void app.invoke("profile-test", id).then((r) => row && renderTestResult(row, r));
         },
       });
-      renderFallbackSelect(fallback, views, l.fallbackProfileId, (id) => void app.invoke("profile-fallback", id).then(show, fail));
     };
     renderAddRow(addRow, (input) =>
       void app.invoke("profile-add", { ...input, model: input.model || undefined, apiKey: input.apiKey || undefined }).then(show, fail),

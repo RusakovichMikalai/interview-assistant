@@ -24,7 +24,7 @@ describe("SettingsStore", () => {
       ...DEFAULT_SETTINGS,
       mode: "viewer",
       language: "en",
-      profiles: [{ id: "p1", name: "Claude", adapter: "anthropic", role: "fast", keyRef: "ref-1" }],
+      profiles: [{ id: "p1", name: "Claude", adapter: "anthropic", active: true, keyRef: "ref-1" }],
     };
     await store.save(next);
 
@@ -38,7 +38,7 @@ describe("SettingsStore", () => {
     const dirty = {
       ...DEFAULT_SETTINGS,
       profiles: [
-        { id: "p1", name: "DeepSeek", adapter: "openai-compatible", role: "deep", keyRef: "ref-2", apiKey: "sk-SECRET-123" },
+        { id: "p1", name: "DeepSeek", adapter: "openai-compatible", active: false, keyRef: "ref-2", apiKey: "sk-SECRET-123" },
       ],
     };
     await store.save(dirty as unknown as Settings);

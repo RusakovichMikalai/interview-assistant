@@ -14,22 +14,22 @@ export interface GeneralSettings {
 }
 
 /** Profile as main shows it (task 11.5): never the key, only whether one is stored. */
-export type ProfileRole = "fast" | "deep";
 export interface ProfileRow {
   id: string;
   name: string;
   adapter: string;
   model: string;
-  role: ProfileRole;
+  active: boolean;
+  primary: boolean;
   hasKey: boolean;
 }
 export interface ProfileList {
   profiles: ProfileRow[];
-  fallbackProfileId?: string;
+  /** Why "Start interview" is disabled; absent when the chain can start (task 11.5b). */
+  startBlocker?: string;
 }
 export interface NewProfile {
   presetId: string;
-  role: ProfileRole;
   model?: string;
   /** Goes to main's SecretStore; no call returns it. */
   apiKey?: string;
@@ -50,7 +50,9 @@ export type InvokeMap = {
   "profile-add": [[NewProfile], ProfileList];
   "profile-edit": [[string, { name?: string; model?: string; apiKey?: string }], ProfileList];
   "profile-delete": [[string], ProfileList];
-  "profile-fallback": [[string | undefined], ProfileList];
+  "profile-active": [[string, boolean], ProfileList];
+  "profile-primary": [[string], ProfileList];
+  "profile-move": [[string, -1 | 1], ProfileList];
 };
 
 /** channel -> payload of a main-to-renderer event. */

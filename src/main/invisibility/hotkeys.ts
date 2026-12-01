@@ -7,8 +7,6 @@
 
 export type HotkeyAction =
   | "hint"
-  | "chain-fast"
-  | "chain-deep"
   | "scroll-up"
   | "scroll-down"
   | "toggle-hide"
@@ -18,8 +16,6 @@ export type HotkeyAction =
 
 export const HOTKEY_ACTIONS: readonly HotkeyAction[] = [
   "hint",
-  "chain-fast",
-  "chain-deep",
   "scroll-up",
   "scroll-down",
   "toggle-hide",
@@ -32,8 +28,6 @@ export type HotkeyBindings = Record<HotkeyAction, string>;
 
 export const DEFAULT_BINDINGS: HotkeyBindings = {
   hint: "CommandOrControl+Shift+Space",
-  "chain-fast": "CommandOrControl+Shift+1",
-  "chain-deep": "CommandOrControl+Shift+2",
   "scroll-up": "CommandOrControl+Shift+Up",
   "scroll-down": "CommandOrControl+Shift+Down",
   "toggle-hide": "CommandOrControl+Shift+H",

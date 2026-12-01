@@ -1,4 +1,4 @@
-import type { LlmProfile, ProfileRole, Settings } from "../shared/settings";
+import type { LlmProfile, Settings } from "../shared/settings";
 import type { SettingsStore } from "./settings-store";
 import type { SecretStore } from "./secret-store";
 import {
@@ -6,6 +6,7 @@ import {
   adapterFromProfile,
   profileFromPreset,
   removeProfile,
+  startBlocker,
   testProfile,
   updateProfile,
   type AdapterDeps,
@@ -22,18 +23,20 @@ export interface ProfileRow {
   name: string;
   adapter: LlmProfile["adapter"];
   model: string;
-  role: ProfileRole;
+  active: boolean;
+  primary: boolean;
   hasKey: boolean;
 }
 
 export interface ProfileList {
+  /** In list order, which is the backup order of the chain (task 11.5b). */
   profiles: ProfileRow[];
-  fallbackProfileId?: string;
+  /** Why "Start interview" is disabled; absent when the chain can start. */
+  startBlocker?: string;
 }
 
 export interface NewProfile {
   presetId: string;
-  role: ProfileRole;
   model?: string;
   apiKey?: string;
 }
@@ -45,7 +48,6 @@ export interface ProfileEdit {
   apiKey?: string;
 }
 
-const ROLES: ProfileRole[] = ["fast", "deep"];
 const TEST_REQUEST = { system: "Answer in one word.", turns: [], question: "ping" };
 
 export class Profiles {
@@ -57,16 +59,24 @@ export class Profiles {
 
   list(): ProfileList {
     const s = this.store.get();
+    const blocker = startBlocker(s);
     return {
-      profiles: s.profiles.map((p) => ({ id: p.id, name: p.name, adapter: p.adapter, model: p.model ?? "", role: p.role, hasKey: !!p.keyRef })),
-      ...(s.fallbackProfileId ? { fallbackProfileId: s.fallbackProfileId } : {}),
+      profiles: s.profiles.map((p) => ({
+        id: p.id,
+        name: p.name,
+        adapter: p.adapter,
+        model: p.model ?? "",
+        active: p.active,
+        primary: p.active && p.id === s.primaryProfileId,
+        hasKey: !!p.keyRef,
+      })),
+      ...(blocker ? { startBlocker: blocker } : {}),
     };
   }
 
   async add(input: NewProfile): Promise<ProfileList> {
-    // Renderer input is untrusted: role is checked here, presetId by profileFromPreset.
-    if (!ROLES.includes(input?.role)) throw new Error(`invalid role ${String(input?.role)}`);
-    const profile = profileFromPreset({ presetId: String(input.presetId), role: input.role, model: str(input.model) || undefined });
+    // Renderer input is untrusted: presetId is checked by profileFromPreset.
+    const profile = profileFromPreset({ presetId: String(input?.presetId), model: str(input?.model) || undefined });
     const key = str(input.apiKey);
     if (key) {
       profile.keyRef = `profile-${profile.id}`;
@@ -94,15 +104,40 @@ export class Profiles {
     const s = this.store.get();
     const list = await this.save({
       profiles: removeProfile(s.profiles, id),
-      fallbackProfileId: s.fallbackProfileId === id ? undefined : s.fallbackProfileId,
+      primaryProfileId: s.primaryProfileId === id ? undefined : s.primaryProfileId,
     });
     if (p.keyRef) await this.secrets.delete(p.keyRef);
     return list;
   }
 
-  async setFallback(id: string | undefined): Promise<ProfileList> {
-    if (id !== undefined) this.find(id);
-    return this.save({ fallbackProfileId: id });
+  /** Turn a profile on or off for the next interview. The first profile turned
+   *  on becomes primary; turning the primary off leaves no primary until one is picked. */
+  async setActive(id: string, on: boolean): Promise<ProfileList> {
+    this.find(id);
+    const s = this.store.get();
+    const active = on === true;
+    const primary = s.primaryProfileId;
+    const nextPrimary = active
+      ? primary && s.profiles.some((p) => p.id === primary && p.active) ? primary : id
+      : primary === id ? undefined : primary;
+    return this.save({ profiles: updateProfile(s.profiles, id, { active }), primaryProfileId: nextPrimary });
+  }
+
+  async setPrimary(id: string): Promise<ProfileList> {
+    if (!this.find(id).active) throw new Error("only an active profile can be primary");
+    return this.save({ primaryProfileId: id });
+  }
+
+  /** Move a profile one place up (-1) or down (1); the list order is the backup order. */
+  async move(id: string, by: number): Promise<ProfileList> {
+    if (by !== -1 && by !== 1) throw new Error(`invalid move ${String(by)}`);
+    this.find(id);
+    const list = [...this.store.get().profiles];
+    const i = list.findIndex((p) => p.id === id);
+    const j = i + by;
+    if (j < 0 || j >= list.length) return this.list();
+    [list[i], list[j]] = [list[j], list[i]];
+    return this.save({ profiles: list });
   }
 
   /** "Test" button: one short request, time to first token or the error text. */
@@ -122,8 +157,8 @@ export class Profiles {
     return p;
   }
 
-  // An explicit `fallbackProfileId: undefined` clears it: normalizeSettings keeps only a string.
-  private async save(patch: Partial<Pick<Settings, "profiles" | "fallbackProfileId">>): Promise<ProfileList> {
+  // An explicit `primaryProfileId: undefined` clears it: normalizeSettings keeps only a string.
+  private async save(patch: Partial<Pick<Settings, "profiles" | "primaryProfileId">>): Promise<ProfileList> {
     await this.store.save({ ...this.store.get(), ...patch });
     return this.list();
   }

@@ -4,9 +4,11 @@ import {
   addProfile,
   adapterFromProfile,
   buildRouter,
+  chainIds,
   findPreset,
   profileFromPreset,
   removeProfile,
+  startBlocker,
   testProfile,
   updateProfile,
 } from "../src/main/llm/presets";
@@ -45,11 +47,11 @@ function errAdapter(msg: string): LlmAdapter {
 describe("presets (6.1)", () => {
   it("offers the required providers", () => {
     const ids = PRESETS.map((p) => p.id);
-    expect(ids).toEqual(["claude", "deepseek", "groq", "cerebras", "openrouter", "ollama", "custom"]);
+    expect(ids).toEqual(["claude-haiku", "claude-sonnet", "claude-opus", "deepseek", "groq", "cerebras", "openrouter", "ollama", "custom"]);
   });
 
   it("seeds a DeepSeek profile with its base URL and an editable model", () => {
-    const p = profileFromPreset({ presetId: "deepseek", role: "fast", keyRef: "k1" });
+    const p = profileFromPreset({ presetId: "deepseek", keyRef: "k1" });
     expect(p.adapter).toBe("openai-compatible");
     expect(p.baseUrl).toBe("https://api.deepseek.com/v1");
     expect(p.model).toBe("deepseek-chat");
@@ -58,24 +60,24 @@ describe("presets (6.1)", () => {
   });
 
   it("uses an explicit model over the preset default", () => {
-    const p = profileFromPreset({ presetId: "ollama", role: "deep", model: "qwen2.5" });
+    const p = profileFromPreset({ presetId: "ollama", model: "qwen2.5" });
     expect(p.model).toBe("qwen2.5");
     expect(p.baseUrl).toBe("http://localhost:11434/v1");
   });
 
   it("gives the Anthropic preset no base URL", () => {
-    expect(findPreset("claude")!.baseUrl).toBeUndefined();
-    expect(profileFromPreset({ presetId: "claude", role: "fast" }).baseUrl).toBeUndefined();
+    expect(findPreset("claude-haiku")!.baseUrl).toBeUndefined();
+    expect(profileFromPreset({ presetId: "claude-haiku" }).baseUrl).toBeUndefined();
   });
 
   it("rejects an unknown preset", () => {
-    expect(() => profileFromPreset({ presetId: "nope", role: "fast" })).toThrow(/unknown preset/);
+    expect(() => profileFromPreset({ presetId: "nope" })).toThrow(/unknown preset/);
   });
 });
 
 describe("profile CRUD (6.1)", () => {
-  const a: LlmProfile = { id: "a", name: "A", adapter: "anthropic", role: "fast" };
-  const b: LlmProfile = { id: "b", name: "B", adapter: "openai-compatible", role: "deep" };
+  const a: LlmProfile = { id: "a", name: "A", adapter: "anthropic", active: true };
+  const b: LlmProfile = { id: "b", name: "B", adapter: "openai-compatible", active: false };
 
   it("adds, updates and removes without mutating the input", () => {
     const list = addProfile([a], b);
@@ -107,7 +109,7 @@ describe("test profile TTFT (6.1)", () => {
 });
 
 describe("adapterFromProfile (6.1 extension point)", () => {
-  const base = { id: "p", name: "n", role: "fast" as const };
+  const base = { id: "p", name: "n" as const };
   it("builds an adapter for each kind, carrying the profile id", () => {
     const anth = adapterFromProfile({ ...base, adapter: "anthropic", model: "claude-haiku-5-5" }, { apiKey: "k" });
     expect(anth.kind).toBe("anthropic");
@@ -122,40 +124,33 @@ describe("adapterFromProfile (6.1 extension point)", () => {
   });
   it("every preset's adapter kind is dispatchable", () => {
     for (const p of PRESETS) {
-      const profile = profileFromPreset({ presetId: p.id, role: "fast", model: p.model || "m" });
+      const profile = profileFromPreset({ presetId: p.id, model: p.model || "m" });
       expect(() => adapterFromProfile(profile, { apiKey: "k", spawn: () => { throw new Error("x"); } })).not.toThrow();
     }
   });
 });
 
-describe("buildRouter (6.13)", () => {
+describe("single chain (11.5b)", () => {
   const noSpawn = () => { throw new Error("no spawn in test"); };
+  const prof = (id: string, active: boolean, adapter: LlmProfile["adapter"] = "openai-compatible"): LlmProfile =>
+    ({ id, name: id, adapter, active, ...(adapter === "openai-compatible" ? { baseUrl: "http://x/v1", model: "m" } : {}) });
+  const settings = (profiles: LlmProfile[], primaryProfileId?: string): Settings => ({ ...DEFAULT_SETTINGS, profiles, primaryProfileId });
 
-  it("puts each role's profiles first and appends the fallback as the shared backup", () => {
-    const settings: Settings = {
-      ...DEFAULT_SETTINGS,
-      profiles: [
-        { id: "sub", name: "Claude sub", adapter: "claude-subscription", role: "fast" },
-        { id: "deep1", name: "Claude deep", adapter: "claude-subscription", role: "deep" },
-        { id: "fb", name: "DeepSeek", adapter: "openai-compatible", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat", role: "fast" },
-      ],
-      fallbackProfileId: "fb",
-    };
-    const r = buildRouter(settings, new ManualTimers(), { spawn: noSpawn });
-    expect(r.chainProfileIds("fast")).toEqual(["sub", "fb"]); // fallback last, not duplicated as a primary
-    expect(r.chainProfileIds("deep")).toEqual(["deep1", "fb"]); // shared across both chains
+  it("puts the primary first, then the other active profiles in list order", () => {
+    const s = settings([prof("a", true), prof("off", false), prof("sub", true, "claude-subscription"), prof("c", true)], "sub");
+    expect(chainIds(s)).toEqual(["sub", "a", "c"]);
+    expect(buildRouter(s, new ManualTimers(), { spawn: noSpawn }).chainProfileIds()).toEqual(["sub", "a", "c"]);
   });
 
-  it("builds plain chains with no fallback when none is designated", () => {
-    const settings: Settings = {
-      ...DEFAULT_SETTINGS,
-      profiles: [
-        { id: "f", name: "DeepSeek", adapter: "openai-compatible", role: "fast" },
-        { id: "d", name: "DeepSeek", adapter: "openai-compatible", role: "deep" },
-      ],
-    };
-    const r = buildRouter(settings, new ManualTimers());
-    expect(r.chainProfileIds("fast")).toEqual(["f"]);
-    expect(r.chainProfileIds("deep")).toEqual(["d"]);
+  it("has no chain without an active primary", () => {
+    expect(chainIds(settings([prof("a", true)]))).toEqual([]);
+    expect(chainIds(settings([prof("a", false)], "a"))).toEqual([]);
+  });
+
+  it("names why the interview cannot start", () => {
+    expect(startBlocker(settings([prof("a", true)]))).toMatch(/primary/);
+    expect(startBlocker(settings([prof("sub", true, "claude-subscription"), prof("b", false)], "sub"))).toMatch(/backup/);
+    expect(startBlocker(settings([prof("sub", true, "claude-subscription"), prof("b", true)], "sub"))).toBeUndefined();
+    expect(startBlocker(settings([prof("a", true)], "a"))).toBeUndefined();
   });
 });
