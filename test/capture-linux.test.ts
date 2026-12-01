@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { wavHeader, STT_FORMAT } from "../src/main/capture/linux";
+import { DEFAULT_MIC, parseInputs, resolveMic, wavHeader, STT_FORMAT } from "../src/main/capture/linux";
 
 describe("wav header (4.3 verify)", () => {
   it("writes a canonical 44-byte PCM header for the STT format", () => {
@@ -16,5 +16,47 @@ describe("wav header (4.3 verify)", () => {
     expect(h.readUInt16LE(32)).toBe(2); // block align = channels * bits/8
     expect(h.readUInt16LE(34)).toBe(16); // bits
     expect(h.readUInt32LE(40)).toBe(32000); // data length
+  });
+});
+
+// `LC_ALL=C pactl list sources` shape, trimmed to the fields the parser reads.
+const LONG = `Source #47
+\tState: RUNNING
+\tName: virtual-call-mix.monitor
+\tDescription: Monitor of Virtual call mix
+\tMonitor of Sink: virtual-call-mix
+Source #55
+\tState: SUSPENDED
+\tName: alsa_input.usb-Microsoft_Microsoft___LifeCam_HD-3000-02.mono-fallback
+\tDescription: Microsoft LifeCam HD-3000 Mono
+\tMonitor of Sink: n/a
+Source #63
+\tState: RUNNING
+\tName: alsa_input.pci-0000_06_00.6.analog-stereo
+\tDescription: Family 17h/19h HD Audio Controller Analog Stereo
+\tMonitor of Sink: n/a
+`;
+
+describe("mic source choice (11.8b)", () => {
+  it("lists real inputs only, with their descriptions", () => {
+    expect(parseInputs(LONG)).toEqual([
+      { name: "alsa_input.usb-Microsoft_Microsoft___LifeCam_HD-3000-02.mono-fallback", label: "Microsoft LifeCam HD-3000 Mono" },
+      { name: "alsa_input.pci-0000_06_00.6.analog-stereo", label: "Family 17h/19h HD Audio Controller Analog Stereo" },
+    ]);
+    expect(parseInputs("")).toEqual([]);
+  });
+
+  it("records the saved mic, the OS default when none is saved, and falls back when it is gone", () => {
+    const inputs = parseInputs(LONG);
+    expect(resolveMic(null, inputs)).toEqual({ source: DEFAULT_MIC, device: "default microphone" });
+    expect(resolveMic("alsa_input.pci-0000_06_00.6.analog-stereo", inputs)).toEqual({
+      source: "alsa_input.pci-0000_06_00.6.analog-stereo",
+      device: "Family 17h/19h HD Audio Controller Analog Stereo",
+    });
+    expect(resolveMic("alsa_input.unplugged", inputs)).toEqual({
+      source: DEFAULT_MIC,
+      device: "default microphone",
+      missing: "alsa_input.unplugged",
+    });
   });
 });

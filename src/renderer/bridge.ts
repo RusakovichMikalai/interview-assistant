@@ -17,6 +17,14 @@ export interface GeneralSettings {
   language: Language;
 }
 
+/** Mic dropdown of the Audio tab (task 11.8b). selected null = OS default input. */
+export interface MicList {
+  inputs: { name: string; label: string }[];
+  selected: string | null;
+  /** Saved source that is not connected now; capture uses the OS default. */
+  missing?: string;
+}
+
 /** Profile as main shows it (task 11.5): never the key, only whether one is stored. */
 export interface ProfileRow {
   id: string;
@@ -70,6 +78,9 @@ export type InvokeMap = {
   "dev-question": [[string], void];
   // Audio tab meters on/off (11.8); levels arrive on the "levels" event.
   levels: [[boolean], void];
+  "mic-list": [[], MicList];
+  // Rejected in Interview, like the other settings.
+  "mic-select": [[string | null], MicList];
 };
 
 /** channel -> payload of a main-to-renderer event. */

@@ -20,7 +20,7 @@ describe("live levels (11.8)", () => {
     expect(w.take()).toBe(0);
   });
 
-  it("sends both channels each tick and stops both recorders", () => {
+  it("records the chosen mic, sends both channels each tick and stops both recorders", () => {
     vi.useFakeTimers();
     const recs: { source: string; pcm: PassThrough; stopped: boolean }[] = [];
     const record = (source: string): Recorder => {
@@ -29,14 +29,14 @@ describe("live levels (11.8)", () => {
       return { pcm: r.pcm, proc: new EventEmitter() as Recorder["proc"], stop: () => void (r.stopped = true) };
     };
     const sent: unknown[] = [];
-    const stop = startLevels((c) => sent.push(c), 100, record);
-    expect(recs.map((r) => r.source)).toEqual(["@DEFAULT_MONITOR@", "@DEFAULT_SOURCE@"]);
+    const stop = startLevels((c) => sent.push(c), { source: "alsa_input.headset", device: "Headset" }, 100, record);
+    expect(recs.map((r) => r.source)).toEqual(["@DEFAULT_MONITOR@", "alsa_input.headset"]);
     recs[1].pcm.write(s16(16384));
     vi.advanceTimersByTime(100);
     expect(sent).toEqual([
       [
         { kind: "system", device: "default output", level: 0 },
-        { kind: "mic", device: "default microphone", level: 0.5 },
+        { kind: "mic", device: "Headset", level: 0.5 },
       ],
     ]);
     stop();

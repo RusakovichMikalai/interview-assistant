@@ -40,6 +40,8 @@ export interface Settings {
    *  list order as backups (task 11.5b). */
   primaryProfileId?: string;
   shareBand: ShareBandSettings;
+  /** Mic capture source chosen in the Audio tab (11.8b); null = the OS default input. */
+  micSource: string | null;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -51,6 +53,7 @@ export const DEFAULT_SETTINGS: Settings = {
     triggerHint: "CommandOrControl+Shift+Space",
   },
   shareBand: { monitor: null, height: 150 },
+  micSource: null,
 };
 
 const MODES: UsageMode[] = ["all-in-one", "host", "viewer", "viewer-solo"];
@@ -65,6 +68,7 @@ export function normalizeSettings(raw: unknown): Settings {
     profiles: Array.isArray(r.profiles) ? r.profiles.map(normalizeProfile) : [],
     hotkeys: { toggleHide: r.hotkeys?.toggleHide ?? DEFAULT_SETTINGS.hotkeys.toggleHide, triggerHint: r.hotkeys?.triggerHint ?? DEFAULT_SETTINGS.hotkeys.triggerHint },
     shareBand: normalizeShareBand(r.shareBand),
+    micSource: typeof r.micSource === "string" && r.micSource ? r.micSource : null,
     ...(typeof r.primaryProfileId === "string" ? { primaryProfileId: r.primaryProfileId } : {}),
   };
 }

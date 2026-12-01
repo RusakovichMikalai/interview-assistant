@@ -7,7 +7,7 @@
 // shortcut: whole-source capture only, no per-process (single-app) interviewer
 // source; upgrade to a native libpipewire addon if that becomes a hard requirement.
 
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import type { Readable } from "node:stream";
 
 export interface PcmFormat {
@@ -20,6 +20,56 @@ export interface PcmFormat {
 }
 
 export const STT_FORMAT: PcmFormat = { rate: 16000, channels: 1, bits: 16 };
+
+/** A real capture input (not a sink monitor) the user can pick as the mic (task 11.8b). */
+export interface InputSource {
+  /** PulseAudio/PipeWire source name, passed to parecord. */
+  name: string;
+  /** Human-readable description for the dropdown. */
+  label: string;
+}
+
+/** Inputs from `pactl list sources` run with LC_ALL=C (field labels are localized otherwise). */
+export function parseInputs(text: string): InputSource[] {
+  return text
+    .split(/^Source #/m)
+    .slice(1)
+    .flatMap((block) => {
+      const field = (key: string) => block.match(new RegExp(`^\\s*${key}: (.*)$`, "m"))?.[1].trim();
+      const name = field("Name");
+      // Sink monitors carry the sink name here; real inputs say n/a.
+      if (!name || field("Monitor of Sink") !== "n/a") return [];
+      return [{ name, label: field("Description") || name }];
+    });
+}
+
+/** Current inputs; empty when pactl is missing or fails. */
+export function listInputs(): Promise<InputSource[]> {
+  return new Promise((resolve) =>
+    execFile("pactl", ["list", "sources"], { env: { ...process.env, LC_ALL: "C" } }, (err, out) =>
+      resolve(err ? [] : parseInputs(out)),
+    ),
+  );
+}
+
+export const DEFAULT_MIC = "@DEFAULT_SOURCE@";
+
+export interface MicChoice {
+  /** Source passed to parecord. */
+  source: string;
+  /** Device name shown with the meter and in the silent warning. */
+  device: string;
+  /** Saved source that is gone; capture fell back to the OS default. */
+  missing?: string;
+}
+
+/** Saved mic (null = OS default) -> source to record; a vanished one falls back to the default. */
+export function resolveMic(saved: string | null, inputs: InputSource[]): MicChoice {
+  const fallback = { source: DEFAULT_MIC, device: "default microphone" };
+  if (!saved) return fallback;
+  const hit = inputs.find((i) => i.name === saved);
+  return hit ? { source: hit.name, device: hit.label } : { ...fallback, missing: saved };
+}
 
 export interface Recorder {
   /** Raw headerless PCM (s16le, STT_FORMAT) from the source. */

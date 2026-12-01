@@ -1,17 +1,13 @@
 // Live levels for the pre-interview check (task 11.8): both Linux channels are
 // recorded with `parecord` (linux.ts) and their RMS goes to the Audio tab meters
-// over IPC every tick. The PulseAudio/PipeWire default names follow whatever
-// output and mic the user picked in the OS, so no source listing is needed.
-// shortcut: Linux only and the OS default devices; per-channel device choice and
-// Windows/macOS levels come with their capture addons.
+// over IPC every tick. System output is the OS default monitor; the mic is the
+// source chosen in the Audio tab (11.8b) or the OS default.
+// shortcut: Linux only; Windows/macOS levels come with their capture addons.
 
-import { recordPcm, type Recorder } from "./linux";
+import { recordPcm, type MicChoice, type Recorder } from "./linux";
 import type { ChannelKind, ChannelState } from "./precheck";
 
-const SOURCES: Record<ChannelKind, { source: string; device: string }> = {
-  system: { source: "@DEFAULT_MONITOR@", device: "default output" },
-  mic: { source: "@DEFAULT_SOURCE@", device: "default microphone" },
-};
+const SYSTEM = { source: "@DEFAULT_MONITOR@", device: "default output" };
 
 /** Running sum of squares over s16le PCM chunks; a chunk may split a sample. */
 export class RmsWindow {
@@ -43,17 +39,23 @@ export class RmsWindow {
 }
 
 /** Record both channels and send their levels every `tickMs` until stopped. */
-export function startLevels(send: (channels: ChannelState[]) => void, tickMs = 100, record = recordPcm): () => void {
-  const meters = (Object.keys(SOURCES) as ChannelKind[]).map((kind) => {
+export function startLevels(
+  send: (channels: ChannelState[]) => void,
+  mic: MicChoice,
+  tickMs = 100,
+  record = recordPcm,
+): () => void {
+  const sources: Record<ChannelKind, { source: string; device: string }> = { system: SYSTEM, mic };
+  const meters = (Object.keys(sources) as ChannelKind[]).map((kind) => {
     const win = new RmsWindow();
-    const rec: Recorder = record(SOURCES[kind].source);
+    const rec: Recorder = record(sources[kind].source);
     rec.pcm.on("data", (c: Buffer) => win.push(c));
     // parecord missing or the source gone: the level stays 0 and the tab shows the silent warning.
     rec.proc.on("error", () => {});
     return { kind, win, rec };
   });
   const timer = setInterval(
-    () => send(meters.map((m) => ({ kind: m.kind, device: SOURCES[m.kind].device, level: m.win.take() }))),
+    () => send(meters.map((m) => ({ kind: m.kind, device: sources[m.kind].device, level: m.win.take() }))),
     tickMs,
   );
   return () => {

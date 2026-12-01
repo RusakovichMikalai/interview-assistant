@@ -19,6 +19,7 @@ import { InterviewSession, type WarmState } from "./session";
 import { HintPipeline } from "./hints/pipeline";
 import { LatencyLog } from "./hints/latency";
 import { startLevels } from "./capture/levels";
+import { listInputs, resolveMic, type MicChoice } from "./capture/linux";
 
 // Entry for the Electron main process. Owns the hint window, the settings store
 // and the STT utility process. This is skeleton wiring; features land in later
@@ -48,11 +49,13 @@ let hints: HintPipeline | undefined;
 // Audio tab meters (11.8): the tab asks for levels while it is shown; capture runs only in Settings.
 let levelsWanted = false;
 let stopLevels: (() => void) | undefined;
+// Mic the meters record (11.8b); refreshed from settings and the live source list by mic-list/mic-select.
+let mic: MicChoice = resolveMic(null, []);
 function syncLevels(): void {
   const run = levelsWanted && shell.state === "settings" && process.platform === "linux" && !!settingsWin && !settingsWin.isDestroyed();
   if (run && !stopLevels) {
     const win = settingsWin!;
-    stopLevels = startLevels((c) => !win.isDestroyed() && win.webContents.send("levels", c));
+    stopLevels = startLevels((c) => !win.isDestroyed() && win.webContents.send("levels", c), mic);
   } else if (!run && stopLevels) {
     stopLevels();
     stopLevels = undefined;
@@ -333,6 +336,28 @@ ipcMain.handle("levels", (_e, on: boolean) => {
   levelsWanted = on === true;
   syncLevels();
 });
+// Mic choice (11.8b): the dropdown lists live inputs; a saved source that is gone records the OS default.
+async function micList(): Promise<{ inputs: { name: string; label: string }[]; selected: string | null; missing?: string }> {
+  const saved = store?.get().micSource ?? null;
+  const inputs = process.platform === "linux" ? await listInputs() : [];
+  const next = resolveMic(saved, inputs);
+  if (next.source !== mic.source) {
+    stopLevels?.();
+    stopLevels = undefined;
+  }
+  mic = next;
+  syncLevels();
+  return { inputs, selected: saved, ...(next.missing ? { missing: next.missing } : {}) };
+}
+ipcMain.handle("mic-list", () => micList());
+ipcMain.handle(
+  "mic-select",
+  shell.lockedInInterview(async (_e: unknown, source: string | null) => {
+    if (!store) throw new Error("Settings are not loaded yet");
+    await store.save({ ...store.get(), micSource: typeof source === "string" && source ? source : null });
+    return micList();
+  }),
+);
 ipcMain.handle("profile-move", shell.lockedInInterview((_e: unknown, id: string, by: number) => loaded().move(id, by)));
 
 app.on("will-quit", () => {
