@@ -3,7 +3,7 @@ import * as path from "node:path";
 import { SettingsStore } from "./settings-store";
 import { applyContentProtection } from "./invisibility/protection";
 import { applyWindowFlags } from "./invisibility/window-flags";
-import { ShareBand, bandBarriers, bandWindowBounds, reserveBand, shareNotice, type BandResult } from "./invisibility/share-band";
+import { ShareBand, bandBarriers, bandWindowBounds, notifyWindowBounds, reserveBand, shareNotice, type BandResult, type Bounds, type ShareNotice } from "./invisibility/share-band";
 import { holdBarriers, type BarrierHandle } from "./invisibility/x11-barrier";
 import { hostPlatform } from "./modes/availability";
 import { DEFAULT_BINDINGS, registerHotkeys, type HotkeyAction } from "./invisibility/hotkeys";
@@ -18,6 +18,8 @@ let sttProc: UtilityProcess | null = null;
 const shareBand = process.platform === "linux" ? new ShareBand() : null;
 // Pointer barrier (8.12): an X connection of its own, lives as long as the band.
 let barrier: BarrierHandle | undefined;
+// Notification window in the band (8.13); undefined without the band.
+let notifyWin: BrowserWindow | undefined;
 
 function createWindow(band?: BandResult): BrowserWindow {
   // In the Linux band the window is frameless and pinned to the band bounds, so
@@ -49,9 +51,36 @@ function createWindow(band?: BandResult): BrowserWindow {
   // Transparent window needs an opaque page, otherwise the hint text floats over whatever is behind.
   // Larger font (8.7): the band is read at a glance under the camera.
   if (inBand) win.webContents.on("did-finish-load", () => void win.webContents.insertCSS("html { background: #fff; } body { font-size: 16px; line-height: 1.35; }"));
-  if (band) win.webContents.once("did-finish-load", () => win.webContents.send("share-notice", shareNotice(band)));
+  // In the band the share notice lives in the notification window (8.13); a refusal stays here.
+  if (band?.ok) notifyWin = createNotifyWindow(notifyWindowBounds(band.monitor, band.band, inBand!), shareNotice(band));
+  else if (band) win.webContents.once("did-finish-load", () => win.webContents.send("share-notice", shareNotice(band)));
   if (band?.ok) win.webContents.once("did-finish-load", () => void bandSelfCheck(win, band.monitor.width, band.monitor.height - band.band));
   return win;
+}
+
+// Notification window (8.13): second band window right of the hints, same band flags.
+function createNotifyWindow(bounds: Bounds, notice: ShareNotice): BrowserWindow {
+  const w = new BrowserWindow({
+    ...bounds,
+    frame: false, resizable: false, maxHeight: bounds.height, transparent: true, hasShadow: false, alwaysOnTop: true, type: "dock",
+    focusable: false, show: true,
+    webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false },
+  });
+  applyWindowFlags(w, true);
+  void w.loadFile(path.join(__dirname, "..", "renderer", "notify.html"));
+  w.webContents.once("did-finish-load", () => w.webContents.send("share-notice", notice));
+  return w;
+}
+
+/** Any message for the user (AI server down, an error, info): shown in the
+ *  notification window for 5 s; without the band it only reaches the log. */
+export function notify(text: string, level: "info" | "warning" | "error" = "warning"): void {
+  console.warn(text);
+  const w = notifyWin;
+  if (!w || w.isDestroyed()) return;
+  const send = (): void => w.webContents.send("notify", { text, level });
+  if (w.webContents.isLoading()) w.webContents.once("did-finish-load", send);
+  else send();
 }
 
 // Linux self-check (8.8): paint the marker for a moment, grab IA-SHARE through
@@ -68,8 +97,7 @@ async function bandSelfCheck(win: BrowserWindow, width: number, height: number):
   }
   // shortcut: a missing IA-SHARE source only logs; surface it in the UI if users hit it.
   if (visible === undefined) console.warn("self-check: no IA-SHARE capture source found");
-  else if (visible)
-    win.webContents.send("share-notice", { ok: false, message: "Self-check: the window shows in IA-SHARE." });
+  else if (visible) notify("Self-check: the hint window shows in IA-SHARE. Share the other monitor.", "error");
 }
 
 // Focus-free global hotkeys (task 8.3). toggle-hide and toggle-click-through act
@@ -106,7 +134,7 @@ function registerSessionHotkeys(win: BrowserWindow, inBand = false): void {
     },
     quit: () => app.quit(),
   });
-  if (failed.length) console.warn(`hotkeys refused by OS (conflict): ${failed.join(", ")}`);
+  if (failed.length) notify(`Hotkeys taken by another app: ${failed.join(", ")}`);
 }
 
 function startSttProcess(): void {
@@ -124,11 +152,17 @@ app.whenReady().then(async () => {
   const s = store.get();
   const band = shareBand && s.mode === "all-in-one" && hostPlatform() === "linux" ? shareBand.start(s.shareBand) : undefined;
   if (band?.ok)
-    holdBarriers(bandBarriers(band.monitor, band.band), { onLost: (r) => console.warn(`pointer barrier lifted (${r}), the mouse can enter the band`) }).then(
+    holdBarriers(bandBarriers(band.monitor, band.band), { onLost: (r) => notify(`Pointer barrier lifted (${r}): the mouse can enter the band`) }).then(
       (h) => (barrier = h),
-      (e: Error) => console.warn(`pointer barrier failed, the mouse can enter the band: ${e.message}`),
+      (e: Error) => notify(`Pointer barrier failed, the mouse can enter the band: ${e.message}`),
     );
   registerSessionHotkeys(createWindow(band), band?.ok ?? false);
+  // Manual check of 8.13: IA_NOTIFY_TEST=1 npm start shows info, warning and error in turn,
+  // 1 s of share notice between them.
+  if (process.env.IA_NOTIFY_TEST)
+    (["info", "warning", "error"] as const).forEach((level, i) =>
+      setTimeout(() => notify(`Test ${level} message`, level), 3000 + i * 6000),
+    );
 
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) registerSessionHotkeys(createWindow());

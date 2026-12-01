@@ -24,6 +24,15 @@ Linux has no window capture-exclusion API, so on Linux (X11) the application SHA
 - The application SHALL create `IA-SHARE` when the session starts and SHALL remove it when the session ends, the app quits, or on the next start after a crash.
 - The hint window SHALL stay visible in the band at all times; the hide toggle and its global hotkey SHALL NOT hide it there. If the whole band monitor has to be shown, the user shares the other monitor instead.
 - During the interview the mouse cursor SHALL NOT enter the band: it SHALL stop at the bottom edge of the band and stay visible on the top edge of `IA-SHARE`. The barrier SHALL disappear with the band (session end, quit, crash). In-interview actions, including quit, SHALL be available by global hotkeys.
+- A separate notification window SHALL sit in the band to the right of the hint window, never taller than the band, and SHALL stay visible for the whole session. By default it SHALL show the share notice above, so the notice does not scroll away with the hints. Any message for the user (for example the AI server does not answer, an error, a failed self-check, an info message) SHALL replace the share notice for 5 seconds on a bright background, then the share notice SHALL return. A message that arrives while another one is shown SHALL replace it and restart the 5 seconds.
+
+#### Scenario: Share notice always visible
+- **WHEN** a session runs on Linux and hints scroll in the hint window
+- **THEN** the notification window to the right of it still shows the share notice
+
+#### Scenario: Urgent message
+- **WHEN** a session runs on Linux and the application raises a new message
+- **THEN** the notification window shows that message on a bright background for 5 seconds, then shows the share notice again
 
 #### Scenario: Cursor stops at the band
 - **WHEN** a session runs on Linux and the user moves the mouse up towards the band

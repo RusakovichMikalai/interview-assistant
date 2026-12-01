@@ -63,6 +63,15 @@ export function bandWindowBounds(mon: Monitor, band: number, width = BAND_WINDOW
   return { x: mon.x + Math.round((mon.width - w) / 2), y: mon.y, width: w, height: band };
 }
 
+export const NOTIFY_WINDOW_WIDTH = 400;
+
+/** Notification window bounds (8.13): in the band right next to the hint window,
+ *  as tall as the band, cut at the right edge of the camera monitor. */
+export function notifyWindowBounds(mon: Monitor, band: number, hint: Bounds, width = NOTIFY_WINDOW_WIDTH): Bounds {
+  const x = hint.x + hint.width;
+  return { x, y: mon.y, width: Math.max(0, Math.min(width, mon.x + mon.width - x)), height: band };
+}
+
 /** _NET_WM_STRUT_PARTIAL values (left, right, top, bottom, then start/end pairs) that
  *  reserve the band as a top screen-edge strut across the camera monitor only, so
  *  maximized windows there start below the band (task 8.10). Top struts count from

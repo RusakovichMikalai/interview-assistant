@@ -12,3 +12,9 @@ contextBridge.exposeInMainWorld("app", {
   // shortcut: same fixed-channel form as onShareNotice; folds into the 11.4 bridge.
   onSessionAction: (cb: (action: string) => void) => ipcRenderer.on("session-action", (_e, a) => cb(a)),
 });
+
+// Notification window (8.13). Same preload for both windows; each page uses its own object.
+contextBridge.exposeInMainWorld("notifyApp", {
+  onShareNotice: (cb: (notice: unknown) => void) => ipcRenderer.on("share-notice", (_e, n) => cb(n)),
+  onNotify: (cb: (m: unknown) => void) => ipcRenderer.on("notify", (_e, m) => cb(m)),
+});

@@ -3,4 +3,6 @@ import { cpSync, mkdirSync } from "node:fs";
 // Copy renderer HTML next to the compiled renderer.js. Cross-platform (no `cp`).
 mkdirSync("dist/renderer", { recursive: true });
 cpSync("src/renderer/index.html", "dist/renderer/index.html");
+cpSync("src/renderer/notify.html", "dist/renderer/notify.html");
+cpSync("src/renderer/notify.css", "dist/renderer/notify.css");
 console.log("copied renderer assets");
