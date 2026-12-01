@@ -30,7 +30,7 @@
 
 ## 5. Speech recognition
 
-- [ ] 5.1 STT utility process with sherpa-onnx, Silero VAD, partial and final events; verify: test on recorded audio, final within 500 ms on reference hardware
+- [x] 5.1 STT utility process with sherpa-onnx, Silero VAD, partial and final events; verify: test on recorded audio, final within 500 ms on reference hardware
 - [x] 5.2 Model download with checksum and per-language loading; verify: test that only the selected model is loaded and start is blocked when missing
 - [x] 5.3 Interviewer-channel priority scheduling; verify: load test with both channels, interviewer finals not delayed
 - [ ] 5.4 Offline check; verify: session with network disabled keeps transcribing

@@ -3,7 +3,8 @@
 // audio). Build first, then run:
 //
 //   npm run build:main
-//   node scripts/record-10s-linux.mjs
+//   node scripts/record-10s-linux.mjs            # both channels, one after another
+//   node scripts/record-10s-linux.mjs mic        # only one channel: system | mic
 //
 // Writes system.wav and mic.wav next to this script's output dir and prints the
 // chosen devices, byte counts and a rough RMS level per channel so a silent
@@ -14,7 +15,7 @@ import { writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { parseSources, pickSource, recordPcm, wavHeader, STT_FORMAT } = require("../dist/main/capture/linux.js");
+const { recordPcm, wavHeader, STT_FORMAT } = require("../dist/main/capture/linux.js");
 
 const SECONDS = 10;
 
@@ -44,21 +45,24 @@ function record(source, seconds) {
   });
 }
 
-const sources = parseSources(execFileSync("pactl", ["list", "sources", "short"], { encoding: "utf8" }));
-const sys = pickSource(sources, "system");
-const mic = pickSource(sources, "mic");
-if (!sys || !mic) {
-  console.error("Missing source - system:", sys?.name ?? "none", "mic:", mic?.name ?? "none");
-  process.exit(1);
-}
-console.log(`system <- ${sys.name}`);
-console.log(`mic    <- ${mic.name}`);
-console.log(`recording ${SECONDS}s of each (play some audio now)...`);
-
-for (const [label, src, file] of [
+// Same sources as the app (levels.ts): the output and mic the user picked in the OS.
+const pactl = (...args) => execFileSync("pactl", args, { encoding: "utf8" }).trim();
+const sys = { name: "@DEFAULT_MONITOR@" };
+const mic = { name: "@DEFAULT_SOURCE@" };
+console.log(`system <- ${pactl("get-default-sink")}.monitor`);
+console.log(`mic    <- ${pactl("get-default-source")}`);
+const only = process.argv[2];
+const channels = [
   ["system", sys.name, "system.wav"],
   ["mic", mic.name, "mic.wav"],
-]) {
+].filter(([label]) => !only || label === only);
+if (!channels.length) {
+  console.error(`Unknown channel "${only}", use system or mic`);
+  process.exit(1);
+}
+
+for (const [label, src, file] of channels) {
+  console.log(`recording ${label} for ${SECONDS}s - ${label === "mic" ? "speak now" : "play audio now"}...`);
   const pcm = await record(src, SECONDS);
   writeFileSync(file, Buffer.concat([wavHeader(pcm.length, STT_FORMAT), pcm]));
   console.log(`${label}: ${pcm.length} bytes -> ${file}  RMS=${rmsS16(pcm).toFixed(4)}`);

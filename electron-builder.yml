@@ -5,6 +5,9 @@ directories:
 files:
   - dist/**/*
   - package.json
+# native addon and its .so/.dll/.dylib cannot load from inside app.asar
+asarUnpack:
+  - node_modules/sherpa-onnx-*/**
 win:
   target: nsis
 mac:
