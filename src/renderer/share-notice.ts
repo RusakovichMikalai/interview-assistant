@@ -6,7 +6,8 @@ export type ShareNotice = { ok: true; share: string; avoid: string } | { ok: fal
 
 export function shareNoticeText(n: ShareNotice): string {
   return n.ok
-    ? `In the call, share the screen "${n.share}" (or the other monitor). Never share "${n.avoid}": it shows this window.`
+    ? // Pickers (Teams, Chrome) list screens as "Screen N" in varying order, never by name (8.9).
+      `In the call, share the screen whose preview shows this monitor WITHOUT the hint strip on top (the virtual screen "${n.share}", usually listed as "Screen N"), or the other monitor. Never share the screen with the hint strip on top ("${n.avoid}"): it shows this window.`
     : `The window is NOT hidden from screen sharing. ${n.message}`;
 }
 

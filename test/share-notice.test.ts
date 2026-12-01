@@ -8,8 +8,10 @@ describe("share IA-SHARE notice (8.6)", () => {
     el.hidden = true;
     renderShareNotice(el, { ok: true, share: "IA-SHARE", avoid: "HDMI-A-0" });
     expect(el.hidden).toBe(false);
-    expect(el.textContent).toContain('share the screen "IA-SHARE"');
-    expect(el.textContent).toContain('Never share "HDMI-A-0"');
+    // Pickers show "Screen N", not the name, so the notice describes the preview (8.9).
+    expect(el.textContent).toContain("WITHOUT the hint strip on top");
+    expect(el.textContent).toContain('"IA-SHARE"');
+    expect(el.textContent).toContain('Never share the screen with the hint strip on top ("HDMI-A-0")');
     el.querySelector("button")!.click();
     expect(el.hidden).toBe(true);
   });
