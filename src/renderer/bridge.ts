@@ -4,10 +4,23 @@ import type { ContentProtection } from "./protection-badge.js";
 import type { NotifyMessage } from "./notify.js";
 import type { ShareNotice } from "./share-notice.js";
 
+/** General-tab settings (task 11.10); restates the fields of shared/settings.ts. */
+export type UsageMode = "all-in-one" | "host" | "viewer" | "viewer-solo";
+export type Language = "ru" | "en";
+export interface GeneralSettings {
+  mode: UsageMode;
+  language: Language;
+}
+
 /** channel -> [args, result] of a renderer-to-main call. */
 export type InvokeMap = {
   "toggle-hide": [[], ContentProtection];
   quit: [[], void];
+  "start-interview": [[], void];
+  "stop-interview": [[], void];
+  "settings-get": [[], GeneralSettings];
+  // Rejected by main while in Interview (app-shell spec).
+  "settings-save": [[Partial<GeneralSettings>], GeneralSettings];
 };
 
 /** channel -> payload of a main-to-renderer event. */

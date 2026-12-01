@@ -90,14 +90,15 @@
 
 ## 11. Integration
 
-Wiring tasks 11.4-11.8 come first; the end-to-end runs 11.1-11.3 depend on them.
+Wiring tasks 11.4, 11.10, 11.5-11.8 come first; the end-to-end runs 11.1-11.3 depend on them.
 
 - [ ] 11.9 Full mock interview in ALL-IN-ONE on Linux Mint X11 sharing `IA-SHARE`; verify: hints shown in the band, band absent on receiver side, latency log within target
 - [ ] 11.1 Full mock interview in ALL-IN-ONE on Windows and macOS with screen share; verify: hints shown, window invisible on receiver side, latency log within target
 - [ ] 11.2 Full mock interview in HOST + VIEWER (Linux VIEWER); verify: hints shown on VIEWER, nothing on HOST screen
 - [ ] 11.3 Subscription limit and outage drill during a session; verify: hints continue from backup, overlay shows `API (limit)`
 - [x] 11.4 IPC bridge: preload exposes typed `invoke`/`on` limited to an allowlist of channels; the hide toggle calls `applyContentProtection` in main and the badge shows the applied state; verify: unit test that unknown channels are rejected, e2e test that the toggle reaches main
-- [ ] 11.5 Profiles over IPC: list, add, edit, delete and "Test" go through main `SettingsStore` + `SecretStore`; API keys never reach the renderer; verify: e2e test that a saved profile survives restart and no key appears in renderer IPC payloads
-- [ ] 11.6 Session start in main: Router built from saved profiles (6.13), subscription adapter `warmUp()` reachable; the warm-up notice drives it over IPC (cold -> warming -> ready / failed); verify: test with a fake CLI that the notice reaches ready, manual check with the real subscription
+- [x] 11.10 App shell: Settings/Interview states in main, tab registry (Interview tab first and pinned; LLM, Audio, General), "Start interview" -> band/`IA-SHARE`/barrier/session hotkeys on Linux or the protected overlay on Windows/macOS, stop-interview hotkey -> back to Settings; main rejects settings IPC during Interview; verify: unit test that the registry builds the tabs and a settings call is rejected in Interview, e2e test Settings -> Interview -> Settings
+- [ ] 11.5 Profiles over IPC (in the LLM tab): list, add, edit, delete and "Test" go through main `SettingsStore` + `SecretStore`; API keys never reach the renderer; verify: e2e test that a saved profile survives restart and no key appears in renderer IPC payloads
+- [ ] 11.6 Session start in main on "Start interview" (11.10): Router built from saved profiles (6.13), subscription adapter `warmUp()` reachable; the warm-up notice drives it over IPC (cold -> warming -> ready / failed); verify: test with a fake CLI that the notice reaches ready, manual check with the real subscription
 - [ ] 11.7 Hint pipeline in main: transcript turns -> `HintTrigger` / `SpeculativeStarter` -> Router -> overlay token stream over IPC; hotkey actions hint, chain-fast, chain-deep, scroll-up, scroll-down act (remaining part of 8.3); dev-only question input (absent from packaged builds) feeds an interviewer turn while STT (5.1) is not wired; verify: e2e test that a typed question streams a hint into the overlay and the chain hotkey switches the source, manual check that the call window keeps focus
-- [ ] 11.8 Live levels in the pre-interview check: capture RMS -> precheck meters over IPC; verify: manual check on Linux that both meters move and the silent-channel warning clears
+- [ ] 11.8 Live levels in the pre-interview check (Audio tab): capture RMS -> precheck meters over IPC; verify: manual check on Linux that both meters move and the silent-channel warning clears

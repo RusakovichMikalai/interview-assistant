@@ -4,7 +4,7 @@ import { contextBridge, ipcRenderer } from "electron";
 // allowlisted channels; anything else is rejected here, before it hits IPC.
 // Runs in a sandboxed context, so the lists live inline (no local requires).
 // Keep in sync with the ipcMain.handle calls in index.ts and Window.app in the renderer.
-const INVOKE = new Set(["toggle-hide", "quit"]);
+const INVOKE = new Set(["toggle-hide", "quit", "start-interview", "stop-interview", "settings-get", "settings-save"]);
 const ON = new Set(["share-notice", "session-action", "notify", "protection"]);
 
 // Both windows (hints, notification) share this preload and the same object.

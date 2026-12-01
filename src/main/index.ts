@@ -9,6 +9,8 @@ import { holdBarriers, type BarrierHandle } from "./invisibility/x11-barrier";
 import { hostPlatform } from "./modes/availability";
 import { DEFAULT_BINDINGS, registerHotkeys, type HotkeyAction } from "./invisibility/hotkeys";
 import { CAPTURE_MARKER, captureShowsWindow } from "./invisibility/capture-probe";
+import { AppShell } from "./app-state";
+import { normalizeSettings, type Settings } from "../shared/settings";
 
 // Entry for the Electron main process. Owns the hint window, the settings store
 // and the STT utility process. This is skeleton wiring; features land in later
@@ -23,7 +25,24 @@ let barrier: BarrierHandle | undefined;
 let notifyWin: BrowserWindow | undefined;
 // Hide toggle of the current hint window; the renderer button reaches it over IPC (11.4).
 let toggleHide: (() => ContentProtection) | undefined;
+// App shell (11.10): the framed Settings window, and the hint window while in Interview.
+const shell = new AppShell();
+let store: SettingsStore | undefined;
+let settingsWin: BrowserWindow | undefined;
+let interviewWin: BrowserWindow | undefined;
 
+const webPreferences = () => ({ preload: path.join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false });
+
+function createSettingsWindow(): BrowserWindow {
+  const win = new BrowserWindow({ width: 720, height: 560, show: true, webPreferences: webPreferences() });
+  // No File/Edit/View menu bar on Linux/Windows; macOS keeps its global menu (Cmd+Q, copy/paste).
+  if (process.platform !== "darwin") win.removeMenu();
+  void win.loadFile(path.join(__dirname, "..", "renderer", "index.html"));
+  return win;
+}
+
+// Hint window of the Interview state: the band window on Linux, the compact overlay elsewhere.
+// A new window, not the Settings one: band flags (frameless, dock, transparent) are fixed at creation.
 function createWindow(band?: BandResult): BrowserWindow {
   // In the Linux band the window is frameless and pinned to the band bounds, so
   // no title bar or resize can push it into the shared IA-SHARE area (task 8.6).
@@ -40,13 +59,9 @@ function createWindow(band?: BandResult): BrowserWindow {
           type: "dock" }
       : {}),
     show: true,
-    webPreferences: {
-      preload: path.join(__dirname, "preload.js"),
-      contextIsolation: true,
-      nodeIntegration: false,
-    },
+    webPreferences: webPreferences(),
   });
-  void win.loadFile(path.join(__dirname, "..", "renderer", "index.html"));
+  void win.loadFile(path.join(__dirname, "..", "renderer", "index.html"), { query: { view: "interview" } });
   // Panel-like band (8.10): maximized windows on the camera monitor start below the band.
   // X11 native handle is the window XID (unsigned long, low 32 bits are the id).
   if (band?.ok && !reserveBand(win.getNativeWindowHandle().readUInt32LE(0), band.monitor, band.band))
@@ -67,7 +82,7 @@ function createNotifyWindow(bounds: Bounds, notice: ShareNotice): BrowserWindow 
     ...bounds,
     frame: false, resizable: false, maxHeight: bounds.height, transparent: true, hasShadow: false, alwaysOnTop: true, type: "dock",
     focusable: false, show: true,
-    webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false },
+    webPreferences: webPreferences(),
   });
   applyWindowFlags(w, true);
   void w.loadFile(path.join(__dirname, "..", "renderer", "notify.html"));
@@ -108,7 +123,8 @@ async function bandSelfCheck(win: BrowserWindow, width: number, height: number):
 // chain/scroll actions route to the hint pipeline, assembled in integration
 // (group 11), so they are stubbed until then.
 function registerSessionHotkeys(win: BrowserWindow, inBand = false): void {
-  const vis = { hidden: false, clickThrough: false };
+  // Off the band the overlay starts hidden from capture (Windows/macOS, app-shell spec).
+  const vis = { hidden: !inBand, clickThrough: false };
   const reapply = (): ContentProtection => {
     const state = applyContentProtection(win, process.platform, vis.hidden);
     // The band window is always low-visibility (on top, off the taskbar): it must stay above the call.
@@ -138,6 +154,7 @@ function registerSessionHotkeys(win: BrowserWindow, inBand = false): void {
       vis.clickThrough = !vis.clickThrough;
       reapply();
     },
+    "stop-interview": stopInterview,
     quit: () => app.quit(),
   });
   if (failed.length) notify(`Hotkeys taken by another app: ${failed.join(", ")}`);
@@ -148,30 +165,56 @@ function startSttProcess(): void {
   sttProc = utilityProcess.fork(path.join(__dirname, "..", "utility", "stt-process.js"));
 }
 
+// "Start interview" (app-shell spec): band, IA-SHARE, barrier and session hotkeys on Linux
+// ALL-IN-ONE, the capture-protected overlay elsewhere; the Settings window hides.
+function startInterview(): void {
+  if (shell.state === "interview" || !store) return;
+  shell.state = "interview";
+  const s = store.get();
+  const band = shareBand && s.mode === "all-in-one" && hostPlatform() === "linux" ? shareBand.start(s.shareBand) : undefined;
+  const win = createWindow(band);
+  interviewWin = win;
+  if (band?.ok)
+    holdBarriers(bandBarriers(band.monitor, band.band), { onLost: (r) => notify(`Pointer barrier lifted (${r}): the mouse can enter the band`) }).then(
+      // A barrier that arrives after stop (or for an older session) is dropped at once.
+      (h) => (interviewWin === win ? (barrier = h) : h.close()),
+      (e: Error) => notify(`Pointer barrier failed, the mouse can enter the band: ${e.message}`),
+    );
+  registerSessionHotkeys(win, band?.ok ?? false);
+  settingsWin?.hide();
+}
+
+// Stop-interview hotkey: everything startInterview raised goes down, Settings comes back.
+function stopInterview(): void {
+  if (shell.state !== "interview") return;
+  globalShortcut.unregisterAll();
+  toggleHide = undefined;
+  barrier?.close();
+  barrier = undefined;
+  shareBand?.stop();
+  // Settings shows first, so closing the hint windows never leaves the app windowless.
+  (settingsWin && !settingsWin.isDestroyed() ? settingsWin : (settingsWin = createSettingsWindow())).show();
+  shell.state = "settings";
+  for (const w of [notifyWin, interviewWin]) if (w && !w.isDestroyed()) w.destroy();
+  notifyWin = interviewWin = undefined;
+}
+
 app.whenReady().then(async () => {
-  const store = new SettingsStore(path.join(app.getPath("userData"), "settings.json"));
+  store = new SettingsStore(path.join(app.getPath("userData"), "settings.json"));
   await store.load();
   shareBand?.clearLeftover();
 
   startSttProcess();
-  // shortcut: the band starts with the app in ALL-IN-ONE on Linux X11 until session start lands in main (11.6), which moves this there.
-  const s = store.get();
-  const band = shareBand && s.mode === "all-in-one" && hostPlatform() === "linux" ? shareBand.start(s.shareBand) : undefined;
-  if (band?.ok)
-    holdBarriers(bandBarriers(band.monitor, band.band), { onLost: (r) => notify(`Pointer barrier lifted (${r}): the mouse can enter the band`) }).then(
-      (h) => (barrier = h),
-      (e: Error) => notify(`Pointer barrier failed, the mouse can enter the band: ${e.message}`),
-    );
-  registerSessionHotkeys(createWindow(band), band?.ok ?? false);
-  // Manual check of 8.13: IA_NOTIFY_TEST=1 npm start shows info, warning and error in turn,
-  // 1 s of share notice between them.
+  settingsWin = createSettingsWindow();
+  // Manual check of 8.13: IA_NOTIFY_TEST=1 npm start, then Start interview, shows info, warning
+  // and error in turn, 1 s of share notice between them.
   if (process.env.IA_NOTIFY_TEST)
     (["info", "warning", "error"] as const).forEach((level, i) =>
       setTimeout(() => notify(`Test ${level} message`, level), 3000 + i * 6000),
     );
 
   app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) registerSessionHotkeys(createWindow());
+    if (BrowserWindow.getAllWindows().length === 0) settingsWin = createSettingsWindow();
   });
 });
 
@@ -179,6 +222,21 @@ app.whenReady().then(async () => {
 ipcMain.handle("toggle-hide", () => toggleHide?.());
 // Close button (8.11); will-quit below removes IA-SHARE.
 ipcMain.handle("quit", () => app.quit());
+ipcMain.handle("start-interview", () => startInterview());
+// Same as the stop-interview hotkey; lets the e2e test (and a later overlay button) leave Interview.
+ipcMain.handle("stop-interview", () => stopInterview());
+ipcMain.handle("settings-get", () => store?.get());
+// Settings-changing calls are rejected in Interview (app-shell spec). Only the General
+// fields are taken from the renderer; normalizeSettings drops invalid values.
+ipcMain.handle(
+  "settings-save",
+  shell.lockedInInterview(async (_e: unknown, patch: Partial<Pick<Settings, "mode" | "language">>) => {
+    if (!store) throw new Error("Settings are not loaded yet");
+    const cur = store.get();
+    await store.save(normalizeSettings({ ...cur, mode: patch?.mode ?? cur.mode, language: patch?.language ?? cur.language }));
+    return store.get();
+  }),
+);
 
 app.on("will-quit", () => {
   globalShortcut.unregisterAll();

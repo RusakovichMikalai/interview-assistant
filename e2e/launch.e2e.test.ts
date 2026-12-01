@@ -1,27 +1,37 @@
-import { mkdirSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { _electron as electron, type ElectronApplication, type Page } from "playwright";
 
 // Real-window smoke test. Launches `electron .` (the built app) and checks the
 // window actually opens and paints the renderer. Needs a display, so it runs
 // only under `npm run test:e2e`, never in the default sandboxed `npm test`.
+// A throwaway user-data dir keeps the saved settings of the real app untouched.
+
+const userData = mkdtempSync(join(tmpdir(), "ia-e2e-"));
+const launch = () => electron.launch({ args: [".", `--user-data-dir=${userData}`], cwd: resolve(__dirname, "..") });
 
 let app: ElectronApplication;
-let page: Page;
+let page: Page; // the Settings window
+let hints: Page; // the Interview hint window
 
 beforeAll(async () => {
-  app = await electron.launch({ args: ["."], cwd: resolve(__dirname, "..") });
+  app = await launch();
   page = await app.firstWindow();
   await page.waitForLoadState("domcontentloaded");
 });
 
 afterAll(async () => {
   await app?.close();
+  rmSync(userData, { recursive: true, force: true });
 });
+
+const tab = (p: Page, id: string) => p.locator(`#tabs [data-tab="${id}"]`).click();
 
 it("opens a window titled Interview Assistant", async () => {
   expect(await page.title()).toBe("Interview Assistant");
+  expect(await app.evaluate(({ app }) => app.getPath("userData"))).toBe(userData);
 });
 
 it("runs the renderer script and paints the status line", async () => {
@@ -30,16 +40,17 @@ it("runs the renderer script and paints the status line", async () => {
   await expect.poll(() => page.locator("#status").textContent()).toMatch(/^Ready\./);
 });
 
-// Runs on Linux (xvfb), where content protection is unavailable, so the window
-// must say so rather than claim it is hidden (task 8.1).
-it("shows that hiding from capture is unsupported on Linux", async () => {
-  await expect.poll(() => page.locator("#protection").textContent()).toMatch(/not supported/);
-  expect(await page.locator("#protection").getAttribute("data-disabled")).toBe("true");
+// Task 11.10: launch opens Settings with the Interview tab first and no session hotkey.
+it("opens in Settings with the Interview tab first", async () => {
+  expect(await page.locator("#tabs button").allTextContents()).toEqual(["Interview", "LLM", "Audio", "General"]);
+  expect(await page.locator('#tab-panels [data-tab="interview"] button.start').textContent()).toBe("Start interview");
+  expect(await app.evaluate(({ globalShortcut }) => globalShortcut.isRegistered("CommandOrControl+Shift+E"))).toBe(false);
 });
 
 // Task 6.1: the provider-profile CRUD UI must paint in the real window - the
-// preset dropdown (seven choices) and the "Add" control that renderer.js builds.
+// preset dropdown (seven choices) and the "Add" control, now in the LLM tab.
 it("paints the provider-profile add row with the preset choices", async () => {
+  await tab(page, "llm");
   await expect.poll(() => page.locator("#profiles-add select.preset option").count()).toBe(7);
   expect(await page.locator("#profiles-add button.add").textContent()).toBe("Add");
 });
@@ -47,9 +58,18 @@ it("paints the provider-profile add row with the preset choices", async () => {
 // Task 4.5: the pre-interview check must paint a level meter per channel and,
 // before any capture, warn that both channels are silent, naming the device.
 it("paints the audio-check meters and silent-channel warnings", async () => {
+  await tab(page, "audio");
   await expect.poll(() => page.locator("#precheck-meters .meter").count()).toBe(2);
   expect(await page.locator("#precheck-warnings .warning").count()).toBe(2);
   expect(await page.locator("#precheck-warnings").textContent()).toMatch(/System audio is not captured/);
+});
+
+it("saves a General setting through main", async () => {
+  await tab(page, "general");
+  await expect.poll(() => page.locator('select[name="language"]').inputValue()).toBe("ru");
+  await page.locator('select[name="language"]').selectOption("en");
+  await page.locator("button.save").click();
+  await expect.poll(() => page.locator(".save-status").textContent()).toBe("Saved.");
 });
 
 it("screenshots the launched window", async () => {
@@ -58,17 +78,58 @@ it("screenshots the launched window", async () => {
   await page.screenshot({ path: shot });
 });
 
+// Task 11.10: Start interview opens the hint window, hides Settings and locks settings.
+it("Start interview opens the hint window and locks settings", async () => {
+  await tab(page, "interview");
+  const opened = app.waitForEvent("window");
+  await page.locator("button.start").click();
+  hints = await opened;
+  await hints.waitForLoadState("domcontentloaded");
+  expect(hints.url()).toContain("view=interview");
+  expect(await hints.locator("#tabs button").count()).toBe(0);
+  // Only the hint window is visible: Settings is hidden for the whole interview.
+  await expect.poll(() => app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows().filter((w) => w.isVisible()).map((w) => w.webContents.getURL().includes("view=interview")))).toEqual([true]);
+  expect(await app.evaluate(({ globalShortcut }) => globalShortcut.isRegistered("CommandOrControl+Shift+E"))).toBe(true);
+  await expect(hints.evaluate(() => window.app!.invoke("settings-save", { language: "ru" }))).rejects.toThrow(/locked during an interview/);
+});
+
+// Runs on Linux (xvfb), where content protection is unavailable, so the window
+// must say so rather than claim it is hidden (task 8.1).
+it("shows that hiding from capture is unsupported on Linux", async () => {
+  await expect.poll(() => hints.locator("#protection").textContent()).toMatch(/not supported/);
+  expect(await hints.locator("#protection").getAttribute("data-disabled")).toBe("true");
+});
+
+// Task 11.4: the hide toggle goes renderer -> preload -> main, main applies it
+// (the low-visibility flags pin the window on top) and the badge repaints from
+// main's "protection" event. Linux disables the button, so the bridge is called directly.
+// Off the band the overlay starts hidden (on top); the toggle flips that.
+it("hide toggle reaches main and the badge shows the applied state", async () => {
+  const onTop = () => app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes("view=interview"))!.isAlwaysOnTop());
+  expect(await onTop()).toBe(true);
+  await hints.evaluate(() => (document.getElementById("protection")!.textContent = "stale"));
+  const state = await hints.evaluate(() => window.app!.invoke("toggle-hide"));
+  expect(state.label).toMatch(/not supported/);
+  await expect.poll(() => hints.locator("#protection").textContent()).toBe(state.label);
+  expect(await onTop()).toBe(false);
+  await hints.evaluate(() => window.app!.invoke("toggle-hide"));
+  expect(await onTop()).toBe(true);
+  await expect(hints.evaluate(() => (window.app as any).invoke("nope"))).rejects.toThrow(/not allowed/);
+});
+
 // Task 8.4: the capture self-check must report the window VISIBLE when protection
 // is off (Linux is always off). Paint the marker across the window, grab the real
 // screen through desktopCapturer in the main process, and confirm it leaked in.
 it("capture self-check sees the window when protection is off", async () => {
-  await page.evaluate(() => {
+  await hints.evaluate(() => {
     const el = document.createElement("div");
     el.id = "capture-marker";
     el.style.cssText = "position:fixed;inset:0;z-index:99999;background:rgb(255,0,170)";
     document.body.appendChild(el);
   });
-  await page.waitForTimeout(400); // let the compositor present the marker before the grab
+  await hints.waitForTimeout(400); // let the compositor present the marker before the grab
 
   // app.evaluate runs in the main process with `electron` injected but no `require`,
   // so this mirrors capture-probe.ts / self-check.ts (CAPTURE_MARKER rgb(255,0,170),
@@ -97,19 +158,22 @@ it("capture self-check sees the window when protection is off", async () => {
   expect(result.visible, JSON.stringify(result)).toBe(true);
 });
 
-// Task 11.4: the hide toggle goes renderer -> preload -> main, main applies it
-// (the low-visibility flags pin the window on top) and the badge repaints from
-// main's "protection" event. Linux disables the button, so the bridge is called directly.
-it("hide toggle reaches main and the badge shows the applied state", async () => {
-  const onTop = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isAlwaysOnTop());
-  const before = await onTop();
-  await page.evaluate(() => (document.getElementById("protection")!.textContent = "stale"));
-  const state = await page.evaluate(() => window.app!.invoke("toggle-hide"));
-  expect(state.label).toMatch(/not supported/);
-  await expect.poll(() => page.locator("#protection").textContent()).toBe(state.label);
-  // Off the band the toggle flips the flags; in the band the window is already on top and stays so.
-  expect(await onTop()).toBe(true);
-  await page.evaluate(() => window.app!.invoke("toggle-hide"));
-  expect(await onTop()).toBe(before);
-  await expect(page.evaluate(() => (window.app as any).invoke("nope"))).rejects.toThrow(/not allowed/);
+// Task 11.10: stop returns to Settings: the hint window closes, hotkeys go, settings unlock.
+it("stop interview returns to Settings", async () => {
+  const closed = hints.waitForEvent("close");
+  void hints.evaluate(() => window.app!.invoke("stop-interview")).catch(() => {});
+  await closed;
+  await expect.poll(() => app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows().map((w) => [w.isVisible(), w.webContents.getURL().includes("view=interview")]))).toEqual([[true, false]]);
+  expect(await app.evaluate(({ globalShortcut }) => globalShortcut.isRegistered("CommandOrControl+Shift+E"))).toBe(false);
+});
+
+// App-shell spec "Saved choice survives restart".
+it("shows the saved General setting after a restart", async () => {
+  await app.close();
+  app = await launch();
+  page = await app.firstWindow();
+  await page.waitForLoadState("domcontentloaded");
+  await tab(page, "general");
+  await expect.poll(() => page.locator('select[name="language"]').inputValue()).toBe("en");
 });

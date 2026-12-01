@@ -13,6 +13,7 @@ export type HotkeyAction =
   | "scroll-down"
   | "toggle-hide"
   | "toggle-click-through"
+  | "stop-interview"
   | "quit";
 
 export const HOTKEY_ACTIONS: readonly HotkeyAction[] = [
@@ -23,6 +24,7 @@ export const HOTKEY_ACTIONS: readonly HotkeyAction[] = [
   "scroll-down",
   "toggle-hide",
   "toggle-click-through",
+  "stop-interview",
   "quit",
 ];
 
@@ -36,6 +38,8 @@ export const DEFAULT_BINDINGS: HotkeyBindings = {
   "scroll-down": "CommandOrControl+Shift+Down",
   "toggle-hide": "CommandOrControl+Shift+H",
   "toggle-click-through": "CommandOrControl+Shift+T",
+  // App shell (11.10): back to the Settings state; the band is mouse-free, so it needs a key.
+  "stop-interview": "CommandOrControl+Shift+E",
   // Linux band (8.12): the pointer barrier keeps the mouse off the close button, so quit needs a key.
   quit: "CommandOrControl+Shift+Q",
 };
