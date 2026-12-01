@@ -40,6 +40,10 @@ A hint SHALL be shown as 3 to 5 short bullets in the interview language and SHAL
 - **WHEN** the model returns the answer
 - **THEN** bullets appear token by token, not after the whole answer is ready
 
+#### Scenario: Short format in the Linux band (Linux only)
+- **WHEN** the hint window sits in the Linux capture-free band
+- **THEN** the hint is 2 to 3 short theses of about 40-50 characters per line in a large font, the rest of the hint, the transcript and the history scroll inside the band by hotkey, and the window never grows into the shared area
+
 ### Requirement: Transcript and hint history
 The application SHALL show a live transcript with role labels and SHALL keep earlier hints of the session scrollable. Session data SHALL stay on the device and SHALL be deleted on request.
 

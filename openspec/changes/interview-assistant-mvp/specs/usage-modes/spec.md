@@ -16,10 +16,14 @@ The application SHALL let the user pick exactly one usage mode in settings: ALL-
 - **THEN** the mode selector is disabled and shows that the session must be stopped first
 
 ### Requirement: Per-OS mode availability
-The application SHALL offer only modes supported on the current OS. ALL-IN-ONE SHALL NOT be offered on Linux, because the window cannot be excluded from screen capture there. HOST, VIEWER and VIEWER-SOLO SHALL be offered on Windows, macOS and Linux.
+The application SHALL offer only modes supported on the current OS. ALL-IN-ONE, HOST, VIEWER and VIEWER-SOLO SHALL be offered on Windows, macOS and Linux. On Linux, ALL-IN-ONE hides the assistant with the capture-free band (see capture-invisibility, Linux only), not with a capture-excluded window; it SHALL be offered only on an X11 session where the band can be created, otherwise a hint explains why and suggests HOST + VIEWER.
 
-#### Scenario: Linux hides ALL-IN-ONE
-- **WHEN** the application runs on Linux
+#### Scenario: Linux X11 offers ALL-IN-ONE
+- **WHEN** the application runs on Linux in an X11 session
+- **THEN** ALL-IN-ONE is selectable and its description says the window is hidden by the capture-free band
+
+#### Scenario: Linux without X11
+- **WHEN** the application runs on Linux in a session where the band cannot be created (for example Wayland)
 - **THEN** ALL-IN-ONE is not selectable and a hint explains why and suggests HOST + VIEWER
 
 #### Scenario: Windows offers all modes

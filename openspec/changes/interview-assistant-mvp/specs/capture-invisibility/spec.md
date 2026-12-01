@@ -5,7 +5,7 @@ Keeps the assistant window off the interviewer's screen when the candidate share
 ## ADDED Requirements
 
 ### Requirement: Hide from capture toggle
-The application SHALL provide a toggle button and a global hotkey that exclude all assistant windows from screen sharing and screen recording on Windows and macOS. The current state SHALL be visible in the window itself.
+The application SHALL provide a toggle button and a global hotkey that exclude all assistant windows from screen sharing and screen recording on Windows and macOS. On these OS the window is a semi-transparent overlay that may float over any content, including the shared area. The current state SHALL be visible in the window itself. Linux uses the capture-free band instead (see below).
 
 #### Scenario: Shared screen on Windows
 - **WHEN** the toggle is on and the candidate shares the entire screen in a call
@@ -15,12 +15,37 @@ The application SHALL provide a toggle button and a global hotkey that exclude a
 - **WHEN** the user turns the toggle off
 - **THEN** the window becomes capturable again
 
-### Requirement: Unsupported OS warning
-On an OS or OS version where capture exclusion is not available or cannot be verified, the application SHALL NOT claim the window is hidden and SHALL recommend the HOST + VIEWER mode.
+### Requirement: Linux capture-free band (Linux only)
+Linux has no window capture-exclusion API, so on Linux (X11) the application SHALL hide itself by keeping its window out of the shared area instead. This requirement applies to Linux only; Windows and macOS use the capture-excluded transparent window above.
+- The user SHALL pick in settings the monitor under the camera. The application SHALL reserve a band at the top of that monitor (default height 150 px, configurable) and SHALL create an X11 logical monitor (`xrandr --setmonitor`, name `IA-SHARE`) covering the rest of that monitor.
+- The hint window SHALL sit in the band, centered horizontally under the camera, with a narrow width (default about 500 px) so the candidate's eyes stay near the camera while reading.
+- The hint window SHALL reserve the band like a desktop panel, so maximized windows on that monitor start below the band and `IA-SHARE` shows them whole, including title, tab and menu bars.
+- The application SHALL tell the user to share `IA-SHARE` (or another monitor), never the monitor that holds the band.
+- The application SHALL create `IA-SHARE` when the session starts and SHALL remove it when the session ends, the app quits, or on the next start after a crash.
+- The hide toggle and its global hotkey SHALL hide and show the window instantly without moving focus, as a fallback when the interviewer asks to see the whole monitor.
 
-#### Scenario: Linux
-- **WHEN** the application runs a hint window on Linux
-- **THEN** the toggle is disabled with the text that hiding is not supported on this OS
+#### Scenario: Shared logical monitor on Linux
+- **WHEN** a session runs and the candidate shares `IA-SHARE` in a browser call (verified in Chrome on Cinnamon X11, 2026-12-01)
+- **THEN** the interviewer sees the monitor without the top band and does not see the hint window
+
+#### Scenario: Maximized window under the band
+- **WHEN** a session runs and the user maximizes a window on the band monitor
+- **THEN** the window starts below the band and its top edge is visible in `IA-SHARE`
+
+#### Scenario: Band removed on exit
+- **WHEN** the session ends or the application quits
+- **THEN** `IA-SHARE` no longer exists in `xrandr --listactivemonitors`
+
+#### Scenario: Leftover band after a crash
+- **WHEN** the application starts and finds `IA-SHARE` left from a crashed run
+- **THEN** it removes it before anything else
+
+### Requirement: Unsupported OS warning
+On an OS, OS version or session where neither capture exclusion nor the Linux capture-free band is available or can be verified, the application SHALL NOT claim the window is hidden and SHALL recommend the HOST + VIEWER mode.
+
+#### Scenario: Linux without X11
+- **WHEN** the application runs a hint window on Linux in a session where the band cannot be created (for example Wayland)
+- **THEN** the toggle is disabled with the text that hiding is not supported in this session
 
 ### Requirement: Low-visibility window behavior
 When hiding is on, the window SHALL be absent from the taskbar/dock and the window switcher, SHALL stay on top, SHALL support click-through and adjustable opacity.
@@ -38,6 +63,10 @@ All in-session actions (request hint, switch fast/deep, scroll hints, toggle hid
 
 ### Requirement: Self-check
 The application SHALL offer a self-check that captures the screen through the OS capture API and reports whether the assistant window appears in it.
+
+#### Scenario: Self-check on Linux
+- **WHEN** the self-check runs on Linux with the band active
+- **THEN** it captures `IA-SHARE` and reports whether the hint window appears in it
 
 #### Scenario: Self-check fails
 - **WHEN** the window is visible in the self-check capture

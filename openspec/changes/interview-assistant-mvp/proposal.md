@@ -7,7 +7,7 @@ During a live job interview the candidate has no time to recall a fitting answer
 ## What Changes
 
 - New cross-platform desktop application (Windows, macOS, Linux; no phones) with a usage mode chosen in settings:
-  - ALL-IN-ONE: one machine runs the call and the assistant (not offered on Linux, where the window cannot be hidden from capture).
+  - ALL-IN-ONE: one machine runs the call and the assistant. Windows and macOS hide a transparent overlay from capture; Linux (X11) has no such API and instead keeps a narrow hint window in a band under the camera that is left out of the shared logical monitor.
   - HOST + VIEWER: the interview machine runs a small tray agent that streams its audio to a second desktop device, which does all processing and shows hints.
   - VIEWER-SOLO: the second device hears the call through an audio cable/splitter or a room microphone, with speaker diarization.
 - Audio capture from any source: microphone and system output (loopback) as two separate channels, so the role (candidate vs interviewer) follows from the channel.
@@ -15,7 +15,7 @@ During a live job interview the candidate has no time to recall a fitting answer
 - Answer hints: when the interviewer finishes a question, the app shows a short answer (3-5 bullets) built from the transcript and the candidate's prepared context (CV, vacancy, STAR stories). Hints start by hotkey, automatically on every interviewer turn, or only for turns detected as questions.
 - Selectable LLM providers through profiles: Anthropic API, any OpenAI-compatible API (DeepSeek, OpenAI, OpenRouter, Groq, Cerebras, local Ollama/LM Studio), and the user's own Claude Pro/Max subscription through a locally installed and logged-in Claude Code CLI.
 - Automatic failover: when the subscription hits its usage limit, loses connection or answers slowly, requests go to a preconfigured backup API profile; slow answers trigger a parallel (hedged) request and the first answer wins.
-- Capture invisibility: a dedicated toggle and hotkey exclude the assistant window from screen sharing and recording where the OS allows it, plus taskbar hiding, click-through and always-on-top.
+- Capture invisibility: a dedicated toggle and hotkey exclude the assistant window from screen sharing and recording on Windows and macOS, a capture-free band under the camera on Linux X11 (Linux only), plus taskbar hiding, click-through and always-on-top.
 
 ## Capabilities
 
