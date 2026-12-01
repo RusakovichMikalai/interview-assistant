@@ -22,7 +22,7 @@ Linux has no window capture-exclusion API, so on Linux (X11) the application SHA
 - The hint window SHALL reserve the band like a desktop panel, so maximized windows on that monitor start below the band and `IA-SHARE` shows them whole, including title, tab and menu bars.
 - The application SHALL tell the user to share `IA-SHARE` (or another monitor), never the monitor that holds the band.
 - The application SHALL create `IA-SHARE` when the session starts and SHALL remove it when the session ends, the app quits, or on the next start after a crash.
-- The hide toggle and its global hotkey SHALL hide and show the window instantly without moving focus, as a fallback when the interviewer asks to see the whole monitor.
+- The hint window SHALL stay visible in the band at all times; the hide toggle and its global hotkey SHALL NOT hide it there. If the whole band monitor has to be shown, the user shares the other monitor instead.
 
 #### Scenario: Shared logical monitor on Linux
 - **WHEN** a session runs and the candidate shares `IA-SHARE` in a browser call (verified in Chrome on Cinnamon X11, 2026-12-01)

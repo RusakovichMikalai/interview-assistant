@@ -99,7 +99,7 @@ HR audio -> VAD -> partial STT --300 ms silence--> speculative LLM request
 - Windows and macOS: the hint window is a semi-transparent always-on-top overlay excluded from capture by the calls above; it may float over the shared area.
 - Linux only (X11; Linux MVP target is Linux Mint Cinnamon): there is no capture-exclusion API (`setContentProtection` is a no-op on X11), so the window is kept out of the shared area instead of being excluded from capture:
   - The user picks the monitor under the camera in settings. At session start the app runs `xrandr --setmonitor IA-SHARE <w>/<mmw>x<h-band>/<mmh>+<x>+<y+band> none`, a logical monitor that covers that monitor minus a top band (default 150 px). At session end, quit, or the next start after a crash it runs `xrandr --delmonitor IA-SHARE`.
-  - The hint window sits in the band, about 500 px wide, centered under the camera, so the candidate's eyes stay near the lens while reading. Hints there are 2-3 short theses with 40-50 character lines in a large font; the rest scrolls by hotkey.
+  - The hint window sits in the band, about 500 px wide, centered under the camera, so the candidate's eyes stay near the lens while reading. Hints there keep the normal format and prompt (no band-specific shortening, answer quality comes first); what does not fit the band scrolls by hotkey.
   - The candidate shares `IA-SHARE` (or the other monitor), never the band monitor. The hide hotkey hides the window instantly when the interviewer asks for a full-monitor share.
   - Spike result (2026-12-01, user's machine: DisplayPort-0 left, HDMI-A-0 right with the camera): Chrome on Cinnamon X11 lists `IA-SHARE` as a separate screen and its share omits the band. Zoom and Teams desktop not checked yet.
   - Alternatives rejected: Wayland compositor rules (KDE "Hide from ScreenCast" is manual and not persistent; niri/Hyprland block-out shows a black box and needs a desktop switch), a second always-free physical monitor (needs extra hardware, eyes leave the camera).
@@ -114,7 +114,7 @@ HR audio -> VAD -> partial STT --300 ms silence--> speculative LLM request
 - [CLI TTFT may be higher than API] -> Hedge with adaptive threshold; source shown per hint.
 - [T-one not supported by sherpa-onnx] -> Fallback to GigaAM v3.
 - [Chromium/Electron may not see Linux monitor sources] -> Native PipeWire addon.
-- [Linux: interviewer asks to share the whole monitor, which includes the band] -> Panic-hide hotkey; share the other physical monitor where possible.
+- [Linux: interviewer asks to share the whole monitor, which includes the band] -> Share the other physical monitor where possible. No panic-hide: the user wants the hints visible at all times, so the hide toggle does nothing in the band.
 - [Linux: a call client (Zoom, Teams desktop) may not list xrandr logical monitors] -> Check before relying on it; fall back to browser clients or HOST + VIEWER.
 - [Linux: leftover `IA-SHARE` after a crash confuses the share dialog] -> Remove it on the next start.
 - [Corporate Wi-Fi isolates clients: no mDNS, no direct TCP] -> Direct cable between HOST and VIEWER; VIEWER-SOLO when no cable.
