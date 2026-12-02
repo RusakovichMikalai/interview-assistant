@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 // Task 11.4: the preload bridge forwards only allowlisted channels.
-const ipc = vi.hoisted(() => ({ invoke: vi.fn(async () => "ok"), on: vi.fn() }));
+const ipc = vi.hoisted(() => ({ invoke: vi.fn(async () => "ok"), on: vi.fn(), send: vi.fn() }));
 const exposed = vi.hoisted(() => ({}) as Record<string, any>);
 vi.mock("electron", () => ({
   contextBridge: { exposeInMainWorld: (key: string, api: unknown) => (exposed[key] = api) },
@@ -37,5 +37,14 @@ describe("preload bridge", () => {
     ipc.on.mockClear();
     expect(() => exposed.app.on("ipc-internal", () => {})).toThrow(/not allowed/);
     expect(ipc.on).not.toHaveBeenCalled();
+  });
+
+  it("sends only the capture page channels (4.2)", () => {
+    const frame = new Uint8Array(4);
+    exposed.app.send("capture-pcm", 1, frame);
+    expect(ipc.send).toHaveBeenCalledWith("capture-pcm", 1, frame);
+    ipc.send.mockClear();
+    expect(() => exposed.app.send("settings-save", {})).toThrow(/not allowed/);
+    expect(ipc.send).not.toHaveBeenCalled();
   });
 });

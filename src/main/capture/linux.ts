@@ -7,7 +7,7 @@
 // shortcut: whole-source capture only, no per-process (single-app) interviewer
 // source; upgrade to a native libpipewire addon if that becomes a hard requirement.
 
-import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -77,7 +77,8 @@ export function resolveMic(saved: string | null, inputs: InputSource[]): MicChoi
 export interface Recorder {
   /** Raw headerless PCM (s16le, STT_FORMAT) from the source. */
   pcm: Readable;
-  proc: ChildProcessWithoutNullStreams;
+  /** Reports failure: `error` (Error) and/or `exit` (code, signal). A child process on Linux; the capture page on macOS. */
+  proc: Pick<NodeJS.EventEmitter, "on">;
   /** Stop capture and release the source. */
   stop(): void;
 }

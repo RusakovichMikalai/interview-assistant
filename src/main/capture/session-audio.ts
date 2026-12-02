@@ -2,7 +2,7 @@
 // with `parecord` and streamed to the STT utility process; its events come back
 // per channel. System output is the interviewer, the mic chosen in 11.8b is the
 // candidate. A recorder that dies mid-session is reported, not silently dropped.
-// shortcut: Linux only; Windows/macOS feed the same STT link once their capture addons exist (4.1, 4.2).
+// Linux records with parecord, macOS through the capture page (record option, 4.2); Windows comes with 4.1.
 
 import type { Channel } from "../stt/scheduler";
 import type { SttEvent } from "../stt/stream";

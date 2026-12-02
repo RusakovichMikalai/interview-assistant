@@ -99,6 +99,12 @@ export type OnMap = {
   levels: ChannelState[];
 };
 
+/** Capture page -> main (task 4.2): s16le 16 kHz frames of a recorder id, or why it stopped. */
+export type SendMap = {
+  "capture-pcm": [id: number, frame: Uint8Array];
+  "capture-ended": [id: number, reason: string];
+};
+
 declare global {
   interface Window {
     app?: {
@@ -106,6 +112,8 @@ declare global {
       platform: string;
       invoke<K extends keyof InvokeMap>(channel: K, ...args: InvokeMap[K][0]): Promise<InvokeMap[K][1]>;
       on<K extends keyof OnMap>(channel: K, cb: (payload: OnMap[K]) => void): void;
+      /** Fire-and-forget to main; only the hidden capture page (4.2) uses it. */
+      send<K extends keyof SendMap>(channel: K, ...args: SendMap[K]): void;
     };
   }
 }

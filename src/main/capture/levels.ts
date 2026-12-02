@@ -2,7 +2,7 @@
 // recorded with `parecord` (linux.ts) and their RMS goes to the Audio tab meters
 // over IPC every tick. System output is the OS default monitor; the mic is the
 // source chosen in the Audio tab (11.8b) or the OS default.
-// shortcut: Linux only; Windows/macOS levels come with their capture addons.
+// macOS passes its capture-page recorder as `record` (4.2); Windows comes with 4.1.
 
 import { recordPcm, type MicChoice, type Recorder } from "./linux";
 import type { ChannelKind, ChannelState } from "./precheck";

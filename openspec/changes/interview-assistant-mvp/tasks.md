@@ -24,7 +24,7 @@
 
 - [x] 4.0 Upgrade Electron 33 -> 39 (Chromium loopback: WASAPI on Windows, CoreAudio Tap by default on macOS 14.2+); verify: typecheck, unit tests and e2e pass, app starts and Linux capture still works
 - [ ] 4.1 Native capture addon for Windows (WASAPI loopback, per-process when available) and mic; verify: integration test writes 10 s of both channels to WAV
-- [ ] 4.2 Native capture for macOS (Process Taps, ScreenCaptureKit fallback) and mic; verify: same WAV test on macOS 14 and 15
+- [ ] 4.2 macOS capture without a native addon (design D2 Windows/macOS revision): Chromium CoreAudio Tap loopback via `setDisplayMediaRequestHandler` + `getUserMedia` mic in a hidden capture page, `NSAudioCaptureUsageDescription`/`NSMicrophoneUsageDescription` in Info.plist, an ended loopback track (no permission) reported as a dead channel; verify: unit tests, `macos-capture` CI job, and `--capture-test` WAV test on macOS 14.2+ and 15
 - [x] 4.3 Linux capture from PipeWire/Pulse monitor source and mic; verify: same WAV test on Ubuntu
 - [x] 4.4 AEC on mic channel with loopback reference; verify: speaker playback test, interviewer speech not transcribed as "Me"
 - [x] 4.5 Pre-interview check with level meters and silent-channel warning; verify: unit test for silence detection, manual UI check

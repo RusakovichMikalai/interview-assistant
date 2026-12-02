@@ -36,3 +36,48 @@ jobs:
           name: installer-${{ matrix.os }}
           path: release/*.*
           if-no-files-found: error
+
+  # Task 4.2: macOS capture smoke test. Builds the unpacked .app, checks the Info.plist
+  # keys, then runs `--capture-test` while `say` plays. Granting the TCC permissions and
+  # routing audio on a hosted runner is best effort, so the capture verdict is reported
+  # (job summary + artifact), not enforced; the job fails only when the app writes no report.
+  macos-capture:
+    needs: test
+    runs-on: macos-15
+    # A permission prompt nobody answers must not hold the runner.
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx electron-builder --mac dir --publish never
+      - name: Info.plist keys
+        run: |
+          APP=$(ls -d release/mac*/*.app | head -1)
+          echo "APP=$APP" >> "$GITHUB_ENV"
+          /usr/libexec/PlistBuddy -c "Print :NSAudioCaptureUsageDescription" "$APP/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :NSMicrophoneUsageDescription" "$APP/Contents/Info.plist"
+      - name: Grant mic, screen and system audio permissions (best effort)
+        continue-on-error: true
+        run: |
+          now=$(date +%s)
+          for svc in kTCCServiceMicrophone kTCCServiceAudioCapture kTCCServiceScreenCapture; do
+            for db in "$HOME/Library/Application Support/com.apple.TCC/TCC.db" /Library/Application\ Support/com.apple.TCC/TCC.db; do
+              sudo sqlite3 "$db" "INSERT OR REPLACE INTO access VALUES('$svc','com.interview-assistant.app',0,2,4,1,NULL,NULL,0,'UNUSED',NULL,0,$now,NULL,NULL,'UNUSED',$now);" || true
+            done
+          done
+      - name: Capture test
+        run: |
+          ( for i in 1 2 3 4 5 6; do say "The interviewer asks about Angular change detection"; done ) &
+          open -W -n "$APP" --args --capture-test=8 || true
+          cat ~/ia-capture-test/report.txt
+          { echo '```'; cat ~/ia-capture-test/report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-capture-test
+          path: ~/ia-capture-test/

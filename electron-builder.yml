@@ -13,6 +13,10 @@ win:
 mac:
   target: dmg
   category: public.app-category.productivity
+  # Task 4.2: without these keys macOS denies the mic and hands the CoreAudio Tap an ended track.
+  extendInfo:
+    NSMicrophoneUsageDescription: Interview Assistant transcribes your answers from the microphone.
+    NSAudioCaptureUsageDescription: Interview Assistant transcribes the interviewer from the system audio.
 linux:
   target: AppImage
   category: Utility

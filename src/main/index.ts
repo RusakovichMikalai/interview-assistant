@@ -1,4 +1,5 @@
 import { app, BrowserWindow, globalShortcut, ipcMain, utilityProcess, type UtilityProcess } from "electron";
+import { writeFileSync } from "node:fs";
 import * as path from "node:path";
 import { SettingsStore } from "./settings-store";
 import { applyContentProtection } from "./invisibility/protection";
@@ -19,8 +20,10 @@ import { InterviewSession, type WarmState } from "./session";
 import { HintPipeline } from "./hints/pipeline";
 import { LatencyLog } from "./hints/latency";
 import { startLevels } from "./capture/levels";
-import { listInputs, resolveMic, startEchoCancel, type MicChoice } from "./capture/linux";
+import { listInputs, recordPcm, resolveMic, startEchoCancel, type MicChoice, type Recorder } from "./capture/linux";
+import { recordMac } from "./capture/mac";
 import { startSessionAudio } from "./capture/session-audio";
+import { captureReport, captureTest } from "./capture/capture-test";
 
 // Entry for the Electron main process. Owns the hint window, the settings store
 // and the STT utility process. This is skeleton wiring; features land in later
@@ -58,11 +61,14 @@ let mic: MicChoice = resolveMic(null, []);
 let stopSessionAudio: (() => void) | undefined;
 // 11.10b: candidate mic muted by hotkey; read per audio chunk, reset at each interview start.
 let micMuted = false;
+// Capture per OS: parecord on Linux (4.3), the hidden Chromium capture page on macOS (4.2).
+const captureOs = process.platform === "linux" || process.platform === "darwin";
+const record: (source: string) => Recorder = process.platform === "darwin" ? (s) => recordMac(s) : recordPcm;
 function syncLevels(): void {
-  const run = levelsWanted && shell.state === "settings" && process.platform === "linux" && !!settingsWin && !settingsWin.isDestroyed();
+  const run = levelsWanted && shell.state === "settings" && captureOs && !!settingsWin && !settingsWin.isDestroyed();
   if (run && !stopLevels) {
     const win = settingsWin!;
-    stopLevels = startLevels((c) => !win.isDestroyed() && win.webContents.send("levels", c), mic);
+    stopLevels = startLevels((c) => !win.isDestroyed() && win.webContents.send("levels", c), mic, 100, record);
   } else if (!run && stopLevels) {
     stopLevels();
     stopLevels = undefined;
@@ -239,20 +245,22 @@ function toTranscript(win: BrowserWindow, channel: string, payload: unknown): vo
   if (!w.isDestroyed()) w.webContents.send(channel, payload);
 }
 
-// Linux: both channels -> STT; interviewer finals ask for hints, candidate finals become context.
+// Linux/macOS: both channels -> STT; interviewer finals ask for hints, candidate finals become context.
 async function startAudio(win: BrowserWindow): Promise<void> {
-  if (process.platform !== "linux" || !sttProc || !store) return;
-  mic = resolveMic(store.get().micSource, await listInputs());
+  if (!captureOs || !sttProc || !store) return;
+  // shortcut: macOS records the default mic only (no device list); add enumerateDevices from the capture page if users need a choice.
+  mic = resolveMic(store.get().micSource, process.platform === "linux" ? await listInputs() : []);
   if (interviewWin !== win) return; // stopped while the sources were listed
   if (mic.missing) notify(`Saved microphone "${mic.missing}" is not connected; using the system default.`);
   // Task 4.4: speaker echo of the interviewer must not reach the candidate channel.
-  const aec = await startEchoCancel(mic.source);
+  const aec = process.platform === "linux" ? await startEchoCancel(mic.source) : null;
   if (interviewWin !== win) return void aec?.stop();
   if (!aec) notify("Echo cancellation is unavailable: use headphones, or the interviewer may be transcribed as you.");
   const toWin = (channel: string, payload: unknown) => toTranscript(win, channel, payload);
   micMuted = false;
   const stopAudio = startSessionAudio({
     stt: sttProc,
+    record,
     micMuted: () => micMuted,
     micSource: aec?.source ?? mic.source,
     onEvent: (role, e) => {
@@ -351,7 +359,19 @@ function stopInterview(): void {
   notifyWin = chatWin = interviewWin = devWin = undefined;
 }
 
+// Task 4.2 verify: `--capture-test[=seconds]` records both channels into ~/ia-capture-test and quits
+// (exit 0 only when both delivered audio). Home root, not Desktop: no extra macOS folder prompt.
+const captureTestArg = process.argv.find((a) => a === "--capture-test" || a.startsWith("--capture-test="));
+
 app.whenReady().then(async () => {
+  if (captureTestArg) {
+    const seconds = Number(captureTestArg.split("=")[1]) || 10;
+    const dir = path.join(app.getPath("home"), "ia-capture-test");
+    const { ok, text } = captureReport(await captureTest(record, seconds, dir), `${process.platform} ${process.getSystemVersion()} electron ${process.versions.electron}`);
+    writeFileSync(path.join(dir, "report.txt"), text);
+    console.log(text);
+    return app.exit(ok ? 0 : 1);
+  }
   store = new SettingsStore(path.join(app.getPath("userData"), "settings.json"));
   await store.load();
   profiles = new Profiles(store, new SecretStore(path.join(app.getPath("userData"), "secrets.json"), electronEncryptor()), { spawn: realClaudeSpawn() });
@@ -367,7 +387,8 @@ app.whenReady().then(async () => {
     );
 
   app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) settingsWin = createSettingsWindow();
+    // Not getAllWindows(): the hidden macOS capture page (4.2) is a window too.
+    if (shell.state === "settings" && (!settingsWin || settingsWin.isDestroyed())) settingsWin = createSettingsWindow();
   });
 });
 
