@@ -69,7 +69,7 @@ it("runs the renderer script and paints the status line", async () => {
 
 // Task 11.10: launch opens Settings with the Interview tab first and no session hotkey.
 it("opens in Settings with the Interview tab first", async () => {
-  expect(await page.locator("#tabs button").allTextContents()).toEqual(["Interview", "LLM", "Audio", "General"]);
+  expect(await page.locator("#tabs button").allTextContents()).toEqual(["Interview", "LLM", "Audio", "General", "Hotkeys"]);
   expect(await page.locator('#tab-panels [data-tab="interview"] button.start').textContent()).toBe("Start interview");
   expect(await app.evaluate(({ globalShortcut }) => globalShortcut.isRegistered("CommandOrControl+Shift+E"))).toBe(false);
 });
