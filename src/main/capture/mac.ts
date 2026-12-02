@@ -26,6 +26,8 @@ interface Live {
 let page: BrowserWindow | undefined;
 let ready: Promise<void> | undefined;
 const live = new Map<number, Live>();
+/** Capture page console (stage trace), for --capture-test's report. */
+export const captureTrace: string[] = [];
 let nextId = 1;
 
 function capturePage(preload: string): Promise<void> {
@@ -33,8 +35,14 @@ function capturePage(preload: string): Promise<void> {
   // Answer the page's getDisplayMedia with a screen plus loopback audio; the page drops the video at once.
   session.defaultSession.setDisplayMediaRequestHandler((_req, callback) => {
     void desktopCapturer.getSources({ types: ["screen"] }).then(
-      (s) => callback(s[0] ? { video: s[0], audio: "loopback" } : {}),
-      () => callback({}),
+      (s) => {
+        captureTrace.push(`display-media request: ${s.length} screen source(s)`);
+        callback(s[0] ? { video: s[0], audio: "loopback" } : {});
+      },
+      (e: Error) => {
+        captureTrace.push(`display-media request: getSources failed: ${e.message}`);
+        callback({});
+      },
     );
   });
   page = new BrowserWindow({
@@ -48,6 +56,7 @@ function capturePage(preload: string): Promise<void> {
       autoplayPolicy: "no-user-gesture-required",
     },
   });
+  page.webContents.on("console-message", (e) => void captureTrace.push(e.message));
   ready = page.loadFile(path.join(__dirname, "..", "..", "renderer", "capture.html"));
   page.on("closed", () => {
     page = ready = undefined;

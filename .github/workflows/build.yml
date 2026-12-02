@@ -70,6 +70,12 @@ jobs:
               sudo sqlite3 "$db" "INSERT OR REPLACE INTO access VALUES('$svc','com.interview-assistant.app',0,2,4,1,NULL,NULL,0,'UNUSED',NULL,0,$now,NULL,NULL,'UNUSED',$now);" || true
             done
           done
+      - name: Runner audio and privacy state
+        continue-on-error: true
+        run: |
+          csrutil status
+          system_profiler SPAudioDataType
+          sqlite3 "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "SELECT service, client, auth_value FROM access WHERE client LIKE 'com.interview%';"
       - name: Capture test
         run: |
           ( for i in 1 2 3 4 5 6; do say "The interviewer asks about Angular change detection"; done ) &

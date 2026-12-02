@@ -19,9 +19,13 @@ const running = new Map<number, () => void>();
 const stopped = new Set<number>();
 
 const ended = (id: number, reason: string): void => window.app?.send("capture-ended", id, reason);
+// Stage trace for --capture-test: main collects the page console into report.txt, so a channel
+// that never delivers shows where it stopped (permission prompt, suspended AudioContext, ...).
+const trace = (id: number, msg: string): void => console.info(`[capture ${id}] ${msg}`);
 
 async function startCapture(spec: CaptureSpec): Promise<void> {
   const { id } = spec;
+  trace(id, `${spec.kind}: requesting stream`);
   try {
     const stream =
       spec.kind === "system"
@@ -34,6 +38,7 @@ async function startCapture(spec: CaptureSpec): Promise<void> {
               autoGainControl: false,
             },
           });
+    trace(id, `stream: ${stream.getAudioTracks().map((t) => `${t.label || "audio"} ${t.readyState}`).join(", ") || "no audio track"}`);
     for (const v of stream.getVideoTracks()) v.stop();
     let ctx: AudioContext | undefined;
     const stop = (): void => {
@@ -48,14 +53,23 @@ async function startCapture(spec: CaptureSpec): Promise<void> {
     track.addEventListener("ended", () => void (stop(), ended(id, lost)));
     running.set(id, stop);
     ctx = new AudioContext({ sampleRate: 16000 });
+    // A context created without a user gesture, or with no output device, may start suspended.
+    await ctx.resume();
+    trace(id, `AudioContext ${ctx.state} at ${ctx.sampleRate} Hz`);
     await ctx.audioWorklet.addModule("./capture-worklet.js");
     const node = new AudioWorkletNode(ctx, "pcm-frames", { channelCount: 1, channelCountMode: "explicit" });
-    node.port.onmessage = (e: MessageEvent<ArrayBuffer>) => window.app?.send("capture-pcm", id, new Uint8Array(e.data));
+    let first = true;
+    node.port.onmessage = (e: MessageEvent<ArrayBuffer>) => {
+      if (first) trace(id, "first frame");
+      first = false;
+      window.app?.send("capture-pcm", id, new Uint8Array(e.data));
+    };
     ctx.createMediaStreamSource(stream).connect(node);
     // The worklet writes no output, so this plays silence; it keeps the node pulled by the graph.
     node.connect(ctx.destination);
   } catch (e) {
     running.get(id)?.();
+    trace(id, `failed: ${e instanceof Error ? e.name : "error"}`);
     ended(id, e instanceof Error ? `${e.name}: ${e.message}` : String(e));
   }
 }

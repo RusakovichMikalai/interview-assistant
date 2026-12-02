@@ -21,7 +21,7 @@ import { HintPipeline } from "./hints/pipeline";
 import { LatencyLog } from "./hints/latency";
 import { startLevels } from "./capture/levels";
 import { listInputs, recordPcm, resolveMic, startEchoCancel, type MicChoice, type Recorder } from "./capture/linux";
-import { recordMac } from "./capture/mac";
+import { captureTrace, recordMac } from "./capture/mac";
 import { startSessionAudio } from "./capture/session-audio";
 import { captureReport, captureTest } from "./capture/capture-test";
 
@@ -368,8 +368,9 @@ app.whenReady().then(async () => {
     const seconds = Number(captureTestArg.split("=")[1]) || 10;
     const dir = path.join(app.getPath("home"), "ia-capture-test");
     const { ok, text } = captureReport(await captureTest(record, seconds, dir), `${process.platform} ${process.getSystemVersion()} electron ${process.versions.electron}`);
-    writeFileSync(path.join(dir, "report.txt"), text);
-    console.log(text);
+    const full = captureTrace.length ? `${text}trace:\n${captureTrace.join("\n")}\n` : text;
+    writeFileSync(path.join(dir, "report.txt"), full);
+    console.log(full);
     return app.exit(ok ? 0 : 1);
   }
   store = new SettingsStore(path.join(app.getPath("userData"), "settings.json"));

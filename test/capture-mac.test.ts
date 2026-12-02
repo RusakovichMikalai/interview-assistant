@@ -47,7 +47,7 @@ const electron = vi.hoisted(() => {
   const ipcOn = new Map<string, (e: unknown, ...a: unknown[]) => void>();
   const js: string[] = [];
   const page = Object.assign(new EventEmitter(), {
-    webContents: { executeJavaScript: async (code: string) => void js.push(code) },
+    webContents: { executeJavaScript: async (code: string) => void js.push(code), on: () => {} },
     isDestroyed: () => false,
     loadFile: async () => {},
   });
