@@ -28,7 +28,12 @@ export function systemPrompt(language: Language): string {
     `You help a job candidate answer interview questions.`,
     `Reply in ${name} as 3 to 5 short bullet points the candidate can speak from.`,
     `Ground the answer in the candidate CV, vacancy and notes above when relevant.`,
-    `If the latest interviewer turn is not a question, reply with exactly NONE.`,
+    `If the latest interviewer turn is neither a question nor a request (such as "draw" or "tell"), reply with exactly NONE.`,
+    // 11.8f: the overlay draws the fenced edge list as a layered diagram.
+    `Only when the interviewer asks to draw or show a diagram, architecture, integration or how components and services interact:`,
+    `after the bullets add a block that starts with a line \`\`\`diagram and ends with a line \`\`\`,`,
+    `with one connection per line as "From -> To: what is passed" (label at most 3 words),`,
+    `at most 8 components with short names (1-2 words), callers first, stores and external services last.`,
   ].join(" ");
 }
 

@@ -9,6 +9,8 @@ export type HotkeyAction =
   | "hint"
   | "scroll-up"
   | "scroll-down"
+  | "scroll-left"
+  | "scroll-right"
   | "toggle-hide"
   | "toggle-click-through"
   | "stop-interview"
@@ -18,6 +20,8 @@ export const HOTKEY_ACTIONS: readonly HotkeyAction[] = [
   "hint",
   "scroll-up",
   "scroll-down",
+  "scroll-left",
+  "scroll-right",
   "toggle-hide",
   "toggle-click-through",
   "stop-interview",
@@ -30,6 +34,9 @@ export const DEFAULT_BINDINGS: HotkeyBindings = {
   hint: "CommandOrControl+Shift+Space",
   "scroll-up": "CommandOrControl+Shift+Up",
   "scroll-down": "CommandOrControl+Shift+Down",
+  // 11.8f: sideways scroll of a diagram wider than the hint window.
+  "scroll-left": "CommandOrControl+Shift+Left",
+  "scroll-right": "CommandOrControl+Shift+Right",
   "toggle-hide": "CommandOrControl+Shift+H",
   "toggle-click-through": "CommandOrControl+Shift+T",
   // App shell (11.10): back to the Settings state; the band is mouse-free, so it needs a key.

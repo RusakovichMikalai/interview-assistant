@@ -23,6 +23,12 @@ body.settings button, body.settings select { font: inherit; }
 #hint-feed ul.hint { margin: 4px 0; padding-left: 18px; color: #9e9e9e; }
 #hint-feed ul.hint:last-child { color: inherit; font-weight: 600; }
 #hint-feed ul.hint:last-child li:first-child { background: #e8f0fe; border-radius: 3px; }
+/* 11.8f: a diagram is drawn at natural size, at most the window height, its width follows the aspect ratio;
+   a wider one scrolls sideways inside its own box (wheel or Ctrl+Shift+Left/Right), text never does. */
+li.diagram { list-style: none; margin: 4px 0 4px -18px; overflow-x: auto; overflow-y: hidden; }
+li.diagram svg { display: block; height: calc(100vh - 12px); width: auto; font-weight: normal; }
+li.diagram text { fill: #000; font-family: system-ui, sans-serif; }
+li.diagram .edge-label { fill: #333; paint-order: stroke; stroke: #fff; stroke-width: 3px; }
 /* 11.8e: in the band the transcript has its own chat window; the chat window shows only the transcript. */
 body.band-hints #transcript { display: none; }
 /* The newest hint is last in the page; without room below it the jump stops at the bottom edge, one line in view. */

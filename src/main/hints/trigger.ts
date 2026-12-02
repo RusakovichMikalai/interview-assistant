@@ -39,10 +39,14 @@ export class HintTrigger {
 const QUESTION_WORDS =
   /^(кто|что|где|когда|почему|зачем|как|какой|какая|какие|сколько|расскажи(?:те)?|опиши(?:те)?|объясни(?:те)?|who|what|where|when|why|how|which|can|could|do|does|did|are|is|tell|describe|explain)(?!\p{L})/iu;
 
+// 11.8f: a request to draw ("а теперь нарисуй схему") is a question too; STT
+// gives no "?" and the verb may sit mid-sentence, so match it anywhere.
+const DRAW_WORDS = /(?<!\p{L})(нарису|покаж|изобраз|схем|архитектур|draw|sketch|diagram|architecture)/iu;
+
 export function looksLikeQuestion(text: string): boolean {
   const t = text.trim();
   if (!t) return false;
-  return t.endsWith("?") || QUESTION_WORDS.test(t);
+  return t.endsWith("?") || QUESTION_WORDS.test(t) || DRAW_WORDS.test(t);
 }
 
 /** The visible hint. A NONE result keeps the previous hint instead of clearing it. */

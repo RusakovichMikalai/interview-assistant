@@ -200,6 +200,8 @@ function registerSessionHotkeys(win: BrowserWindow, inBand = false): void {
     },
     "scroll-up": scroll("scroll-up"),
     "scroll-down": scroll("scroll-down"),
+    "scroll-left": scroll("scroll-left"),
+    "scroll-right": scroll("scroll-right"),
     "toggle-hide": () => void toggleHide?.(),
     "toggle-click-through": () => {
       vis.clickThrough = !vis.clickThrough;

@@ -56,6 +56,10 @@ A hint SHALL be shown as 3 to 5 short bullets in the interview language and SHAL
 - **WHEN** the 11th hint of a session starts
 - **THEN** the oldest hint leaves the hint window, so it shows at most 10 hints; the removed hint stays in the saved session history
 
+#### Scenario: Diagram on request
+- **WHEN** the interviewer asks to draw or show a diagram, the architecture, an integration or how components and services interact
+- **THEN** the hint holds 3 to 5 bullets and a connection diagram of at most 8 components drawn left to right (callers left, stores and external services right), each arrow labelled with what is passed; the diagram is drawn at a fixed natural size (node boxes 18 px high, node text 11 px, label text 10 px) and is never scaled up, even when it is lower than the hint window, its width follows its proportions; a diagram wider than the window scrolls sideways inside its own box (mouse wheel or hotkey, acting on the diagram at least partly in view), plain text never scrolls sideways; other answers stay plain bullets
+
 ### Requirement: Transcript and hint history
 The application SHALL show a live transcript with role labels and SHALL keep earlier hints of the session scrollable. Session data SHALL stay on the device and SHALL be deleted on request.
 

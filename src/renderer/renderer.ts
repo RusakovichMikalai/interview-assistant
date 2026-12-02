@@ -107,6 +107,16 @@ if (interview || chat) {
     // Instant, not smooth: the band window never has focus and the smooth animation does not run there.
     if (el && (a === "scroll-up" || a === "scroll-down"))
       el.scrollTop += (a === "scroll-up" ? -0.4 : 0.4) * window.innerHeight;
+    // 11.8f: only a diagram scrolls sideways - the lowest one at least partly in view.
+    if (a === "scroll-left" || a === "scroll-right") {
+      const box = [...document.querySelectorAll<HTMLElement>("li.diagram")]
+        .filter((d) => {
+          const r = d.getBoundingClientRect();
+          return r.bottom > 0 && r.top < window.innerHeight;
+        })
+        .at(-1);
+      if (box) box.scrollLeft += (a === "scroll-left" ? -0.2 : 0.2) * box.clientWidth;
+    }
   });
 } else if (params.get("view") !== "dev") {
   const view = document.getElementById("settings-view");
