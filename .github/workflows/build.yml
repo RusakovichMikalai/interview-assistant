@@ -53,14 +53,19 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: npm run fetch-models
       - run: npm run build
       - run: npx electron-builder --mac dir --publish never
-      - name: Info.plist keys
+      - name: Info.plist keys and bundled models
         run: |
           APP=$(ls -d release/mac*/*.app | head -1)
           echo "APP=$APP" >> "$GITHUB_ENV"
           /usr/libexec/PlistBuddy -c "Print :NSAudioCaptureUsageDescription" "$APP/Contents/Info.plist"
           /usr/libexec/PlistBuddy -c "Print :NSMicrophoneUsageDescription" "$APP/Contents/Info.plist"
+          # Task 5.5: the bundled models the packaged app loads.
+          ls -la "$APP/Contents/Resources/models" "$APP/Contents/Resources/models/sherpa-onnx-streaming-t-one-russian-2025-09-08"
+          test -f "$APP/Contents/Resources/models/sherpa-onnx-streaming-t-one-russian-2025-09-08/model.onnx"
+          test -f "$APP/Contents/Resources/models/silero_vad.onnx"
       - name: Grant mic, screen and system audio permissions (best effort)
         continue-on-error: true
         run: |

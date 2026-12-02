@@ -14,7 +14,8 @@
     "test": "vitest run",
     "test:e2e": "npm run build && vitest run --config vitest.e2e.config.ts",
     "start": "npm run build && electron .",
-    "dist": "npm run build && electron-builder --publish never"
+    "fetch-models": "node scripts/fetch-models.mjs",
+    "dist": "npm run fetch-models && npm run build && electron-builder --publish never"
   },
   "devDependencies": {
     "electron": "^39.8.10",

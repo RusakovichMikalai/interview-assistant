@@ -1,4 +1,5 @@
 import type { Language } from "../../shared/settings";
+import { join } from "node:path";
 
 // Model download verification and per-language loading (speech-recognition spec,
 // tasks 5.2 and 5.4). A downloaded model is trusted only when its SHA-256 matches
@@ -95,4 +96,9 @@ export class ModelManager {
   get loadedLanguage(): Language | null {
     return this.loaded;
   }
+}
+
+/** Where the bundled models live (5.5): installers ship them in resources/models, dev runs use <app>/models. */
+export function modelsDir(packaged: boolean, resourcesPath: string, appPath: string): string {
+  return packaged ? join(resourcesPath, "models") : join(appPath, "models");
 }

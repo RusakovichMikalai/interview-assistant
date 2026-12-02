@@ -46,6 +46,7 @@ Linux implementation (task 4.4): a child `pipewire` process runs only `libpipewi
 - RU: T-one streaming model; fallback GigaAM v3 (CTC) if T-one is not supported or too slow.
 - EN: NVIDIA Parakeet TDT 0.6B v2; fallback Moonshine for weak CPUs.
 - Only the selected language model is loaded. Models are downloaded on first use with checksum verification.
+- Revision (task 5.5): until first-use download is wired, installers bundle the RU model (T-one, ~138 MB) and Silero VAD as `extraResources`; `scripts/fetch-models.mjs` fetches them from the sherpa-onnx `asr-models` release on the build machine and refuses a SHA-256 mismatch. Trade-off: every installer is ~140 MB larger and EN has no model yet.
 - Interviewer stream has scheduling priority; candidate stream is processed when idle.
 - Alternative: Whisper family. Not streaming-native, higher latency, weaker per-language accuracy than the specialized models. Rejected.
 - Alternative: one multilingual model. Worse on both languages. Rejected per user choice.

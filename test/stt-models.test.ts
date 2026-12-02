@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import {
   ModelManager,
   downloadModel,
+  modelsDir,
   sha256Bytes,
   sha256File,
   verifyOnDisk,
@@ -105,5 +106,12 @@ describe("offline capabilities (5.4)", () => {
 
   it("cannot transcribe without a ready model", () => {
     expect(sessionCapabilities({ online: false, modelReady: false }).canTranscribe).toBe(false);
+  });
+});
+
+describe("bundled model location (5.5)", () => {
+  it("uses resources/models when packaged and <app>/models in dev", () => {
+    expect(modelsDir(true, "/App.app/Contents/Resources", "/App.app/Contents/Resources/app.asar")).toBe(join("/App.app/Contents/Resources", "models"));
+    expect(modelsDir(false, "/electron/resources", "/repo")).toBe(join("/repo", "models"));
   });
 });
