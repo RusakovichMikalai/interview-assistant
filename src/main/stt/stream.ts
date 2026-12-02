@@ -36,6 +36,8 @@ export type SttEvent =
 export class Segmenter {
   private inSegment = false;
   private trailingSilenceMs = 0;
+  /** Audio in the open segment so far, speech and trailing silence. */
+  private segmentMs = 0;
   private lastPartial = "";
   /** Recent silence before a segment, replayed on onset: VAD fires late, so the first syllable sits here. */
   private preRoll: Frame[] = [];
@@ -43,15 +45,23 @@ export class Segmenter {
 
   /**
    * @param recognizer the model behind the stream.
-   * @param endpointSilenceMs trailing silence that closes a segment (default 300 ms,
-   *   matching the speculative-hint trigger in design D5).
+   * @param endpointSilenceMs trailing silence that closes a segment (default 700 ms:
+   *   300 ms split live speech at ordinary pauses between words; the speculative-hint
+   *   trigger of design D5 keeps its own 300 ms timer on VAD silence).
    * @param maxPreRollMs silence kept before onset and fed with the first speech frame
-   *   (default 300 ms, covers Silero's onset delay).
+   *   (default 600 ms: on a live mic Silero fires later than on recordings, 300 ms
+   *   still clipped the first syllable).
+   * @param longSegmentMs segment length after which the shorter endpoint applies
+   *   (default 10 s), so a long monologue yields finals at sentence pauses instead
+   *   of one final at the very end.
+   * @param longEndpointSilenceMs endpoint silence for segments past longSegmentMs.
    */
   constructor(
     private readonly recognizer: Recognizer,
-    private readonly endpointSilenceMs = 300,
-    private readonly maxPreRollMs = 300,
+    private readonly endpointSilenceMs = 700,
+    private readonly maxPreRollMs = 600,
+    private readonly longSegmentMs = 10_000,
+    private readonly longEndpointSilenceMs = 250,
   ) {}
 
   /** Push one frame; returns the events it produced (usually 0 or 1). */
@@ -61,6 +71,7 @@ export class Segmenter {
       this.preRoll = [];
       this.preRollMs = 0;
       this.recognizer.accept(frame.pcm);
+      this.segmentMs += frame.durationMs;
       this.inSegment = true;
       this.trailingSilenceMs = 0;
       const text = this.recognizer.partial();
@@ -70,32 +81,35 @@ export class Segmenter {
       }
       return [];
     }
-    if (!this.inSegment) {
-      // Leading / between-segment silence: keep only the last maxPreRollMs of it.
-      this.preRoll.push(frame);
-      this.preRollMs += frame.durationMs;
-      while (this.preRollMs - this.preRoll[0].durationMs >= this.maxPreRollMs) {
-        this.preRollMs -= this.preRoll.shift()!.durationMs;
-      }
-      return [];
+    // Every non-speech frame, trailing ones included, goes to the pre-roll: speech that
+    // starts just before an endpoint (VAD not yet fired) must reach the next segment.
+    this.preRoll.push(frame);
+    this.preRollMs += frame.durationMs;
+    while (this.preRollMs - this.preRoll[0].durationMs >= this.maxPreRollMs) {
+      this.preRollMs -= this.preRoll.shift()!.durationMs;
     }
+    if (!this.inSegment) return [];
     // Trailing silence: keep feeding so the decoder flushes, then endpoint.
     this.recognizer.accept(frame.pcm);
     this.trailingSilenceMs += frame.durationMs;
-    if (this.trailingSilenceMs >= this.endpointSilenceMs) return [this.close()];
+    this.segmentMs += frame.durationMs;
+    const endpoint = this.segmentMs >= this.longSegmentMs ? this.longEndpointSilenceMs : this.endpointSilenceMs;
+    if (this.trailingSilenceMs >= endpoint) return this.close();
     return [];
   }
 
   /** End of stream: finalize an open segment, if any. */
   flush(): SttEvent[] {
-    return this.inSegment ? [this.close()] : [];
+    return this.inSegment ? this.close() : [];
   }
 
-  private close(): SttEvent {
+  /** Empty text (VAD took a cough or noise for speech) yields no final. */
+  private close(): SttEvent[] {
     const text = this.recognizer.finalize();
     this.inSegment = false;
     this.trailingSilenceMs = 0;
+    this.segmentMs = 0;
     this.lastPartial = "";
-    return { type: "final", text };
+    return text ? [{ type: "final", text }] : [];
   }
 }

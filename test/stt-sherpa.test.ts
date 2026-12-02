@@ -28,7 +28,7 @@ describe.skipIf(!have)("sherpa T-one + Silero (5.1, recorded audio)", () => {
     const seg = new Segmenter(model.stream());
     const isSpeech = loadSileroVad(VAD);
     const FRAME = 640; // 20 ms
-    const pcm = Buffer.concat([wav16k(process.env.STT_WAV ?? `${TONE}/0.wav`), Buffer.alloc(32 * 600)]); // + 600 ms silence
+    const pcm = Buffer.concat([wav16k(process.env.STT_WAV ?? `${TONE}/0.wav`), Buffer.alloc(32 * 2000)]); // + 2 s silence: crosses the 700 ms endpoint
     const events: SttEvent[] = [];
     let finalCostMs = 0;
     const start = performance.now();
@@ -45,7 +45,8 @@ describe.skipIf(!have)("sherpa T-one + Silero (5.1, recorded audio)", () => {
     console.log("finals:", finals, "final frame cost ms:", finalCostMs.toFixed(1), "RTF:", rtf.toFixed(3));
     expect(events.some((e) => e.type === "partial")).toBe(true);
     expect(finals.join(" ").length).toBeGreaterThan(5);
-    // Final latency = VAD hangover (100) + endpoint silence (300) + this cost.
+    // Final latency = VAD hangover (100) + endpoint silence (700) + this cost.
+    expect(finalCostMs).toBeGreaterThan(0); // the endpoint fired, not flush()
     expect(finalCostMs).toBeLessThan(100);
   });
 });

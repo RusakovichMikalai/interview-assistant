@@ -58,6 +58,42 @@ describe("Segmenter (5.1)", () => {
     expect(seg.push(speech())).toEqual([{ type: "partial", text: "a" }]);
   });
 
+  it("drops an empty final (noise taken for speech)", () => {
+    const seg = new Segmenter(new FakeRecognizer([]), 40);
+    seg.push(speech());
+    seg.push(silence());
+    expect(seg.push(silence())).toEqual([]);
+    expect(seg.flush()).toEqual([]);
+  });
+
+  it("replays the endpoint's trailing silence as the next segment's pre-roll", () => {
+    const fed: number[] = [];
+    const rec: Recognizer = {
+      accept: (f) => void fed.push(f[0]),
+      partial: () => "",
+      finalize: () => "x",
+    };
+    const tagged = (tag: number, isSpeech: boolean): Frame => ({ pcm: Buffer.from([tag, 0]), speech: isSpeech, durationMs: 20 });
+    const seg = new Segmenter(rec, 40, 40);
+    seg.push(tagged(1, true));
+    seg.push(tagged(2, false));
+    expect(seg.push(tagged(3, false))).toEqual([{ type: "final", text: "x" }]);
+    fed.length = 0;
+    seg.push(tagged(4, true));
+    // Frames 2-3 closed the old segment and still open the new one.
+    expect(fed).toEqual([2, 3, 4]);
+  });
+
+  it("a segment past longSegmentMs closes on the shorter endpoint", () => {
+    const seg = new Segmenter(new FakeRecognizer(["long"]), 300, 20, 100, 40);
+    seg.push(speech());
+    seg.push(silence()); // 20 ms pause at 40 ms of segment: short segment, needs 300 ms
+    expect(seg.push(silence())).toEqual([]);
+    for (let i = 0; i < 3; i++) seg.push(speech()); // now 120 ms long
+    seg.push(silence());
+    expect(seg.push(silence())).toEqual([{ type: "final", text: "long" }]); // 40 ms suffices
+  });
+
   it("flush finalizes an open segment at end of stream", () => {
     const seg = new Segmenter(new FakeRecognizer(["word"]));
     seg.push(speech());

@@ -7,12 +7,12 @@ import type { Recognizer } from "./stream";
 
 interface OnlineStream {
   acceptWaveform(w: { samples: Float32Array; sampleRate: number }): void;
+  inputFinished(): void;
 }
 interface OnlineRecognizer {
   createStream(): OnlineStream;
   isReady(s: OnlineStream): boolean;
   decode(s: OnlineStream): void;
-  reset(s: OnlineStream): void;
   getResult(s: OnlineStream): { text: string };
 }
 interface Vad {
@@ -34,6 +34,10 @@ export function toFloat(pcm: Buffer): Float32Array {
   for (let i = 0; i < out.length; i++) out[i] = pcm.readInt16LE(i * 2) / 32768;
   return out;
 }
+
+/** 600 ms of silence: longer than one T-one chunk plus its lookahead. */
+const TAIL_PADDING = new Float32Array(16000 * 0.6);
+const LEAD_IN = new Float32Array(16000 * 0.3);
 
 export interface StreamingModel {
   /** A fresh recognition stream for one channel. */
@@ -59,7 +63,13 @@ export function loadTone(dir: string, numThreads = 1): StreamingModel {
   });
   return {
     stream(): Recognizer {
-      const s = rec.createStream();
+      // A fresh T-one stream drops the first word unless ~300 ms of silence precede it.
+      const fresh = (): OnlineStream => {
+        const st = rec.createStream();
+        st.acceptWaveform({ samples: LEAD_IN, sampleRate: 16000 });
+        return st;
+      };
+      let s = fresh();
       const decode = (): void => {
         while (rec.isReady(s)) rec.decode(s);
       };
@@ -70,9 +80,14 @@ export function loadTone(dir: string, numThreads = 1): StreamingModel {
         },
         partial: () => rec.getResult(s).text.trim(),
         finalize() {
+          // Flush the chunk still buffered inside the model: without tail padding and
+          // inputFinished() the last word's tail stays undecoded, and reset() would
+          // carry it into the next segment ("оборуд" | "ования").
+          s.acceptWaveform({ samples: TAIL_PADDING, sampleRate: 16000 });
+          s.inputFinished();
           decode();
           const text = rec.getResult(s).text.trim();
-          rec.reset(s);
+          s = fresh(); // a finished stream takes no more input
           return text;
         },
       };
