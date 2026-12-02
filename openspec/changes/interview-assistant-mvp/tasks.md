@@ -22,6 +22,7 @@
 
 ## 4. Audio capture
 
+- [x] 4.0 Upgrade Electron 33 -> 39 (Chromium loopback: WASAPI on Windows, CoreAudio Tap by default on macOS 14.2+); verify: typecheck, unit tests and e2e pass, app starts and Linux capture still works
 - [ ] 4.1 Native capture addon for Windows (WASAPI loopback, per-process when available) and mic; verify: integration test writes 10 s of both channels to WAV
 - [ ] 4.2 Native capture for macOS (Process Taps, ScreenCaptureKit fallback) and mic; verify: same WAV test on macOS 14 and 15
 - [x] 4.3 Linux capture from PipeWire/Pulse monitor source and mic; verify: same WAV test on Ubuntu

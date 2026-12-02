@@ -249,7 +249,7 @@ it("a typed question streams a hint into the overlay", async () => {
   const input = hints.locator("#dev-question input");
   await input.fill("What is a closure?");
   await input.press("Enter");
-  await expect.poll(() => hints.locator("#hint-current li").allTextContents(), { timeout: 15_000 }).toEqual(["Fake point one", "point two"]);
+  await expect.poll(() => hints.locator("#hint-feed li").allTextContents(), { timeout: 15_000 }).toEqual(["Fake point one", "point two"]);
   expect(await hints.locator("#transcript .turn .text").allTextContents()).toEqual(["What is a closure?"]);
 });
 
