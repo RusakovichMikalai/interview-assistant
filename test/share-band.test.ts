@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ShareBand, bandBarriers, bandStrut, bandWindowBounds, notifyWindowBounds, reserveBand, strutArgs, parseMonitors, setMonitorArgs, shareNotice, type XrandrRun } from "../src/main/invisibility/share-band";
+import { ShareBand, bandBarriers, bandStrut, bandWindowBounds, chatWindowBounds, notifyWindowBounds, reserveBand, strutArgs, parseMonitors, setMonitorArgs, shareNotice, type XrandrRun } from "../src/main/invisibility/share-band";
 import { normalizeSettings } from "../src/shared/settings";
 
 const TWO = `Monitors: 2
@@ -120,6 +120,12 @@ describe("hint window in the band (8.6)", () => {
   it("cuts the notification window at the monitor's right edge", () => {
     const narrow = { ...hdmi, width: 1000 }; // hint at 1920+250..1920+750, 250 px left
     expect(notifyWindowBounds(narrow, 150, bandWindowBounds(narrow, 150))).toEqual({ x: 1920 + 750, y: 0, width: 250, height: 150 });
+  });
+
+  it("puts the 400 px chat window left of the hint window, cut at the monitor's left edge (11.8e)", () => {
+    expect(chatWindowBounds(hdmi, 150, bandWindowBounds(hdmi, 150))).toEqual({ x: 1920 + 310, y: 0, width: 400, height: 150 });
+    const narrow = { ...hdmi, width: 1000 };
+    expect(chatWindowBounds(narrow, 150, bandWindowBounds(narrow, 150))).toEqual({ x: 1920, y: 0, width: 250, height: 150 });
   });
 
   it("builds the notice payload from the band result", () => {

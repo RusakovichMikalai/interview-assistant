@@ -6,10 +6,12 @@ import { renderShareNotice } from "./share-notice.js";
 import { TABS, buildTabs } from "./tabs/index.js";
 import { renderWarmupNotice } from "./warmup-notice.js";
 import { HintFeed } from "./hint-feed.js";
-import { renderBullets, renderHistory, renderTranscript, type Turn } from "./overlay.js";
+import { renderBullets, renderFeed, renderTranscript, type Turn } from "./overlay.js";
 
 const params = new URLSearchParams(location.search);
 const interview = params.get("view") === "interview";
+// Band chat window (11.8e): transcript only, left of the hint window.
+const chat = params.get("view") === "chat";
 
 // Dev-only question input (11.7): in the overlay, or in its own window when the
 // overlay sits in the Linux band, where the pointer barrier keeps the mouse out.
@@ -30,9 +32,11 @@ if (status) status.textContent = `Ready. v${window.app?.version ?? "?"}`;
 // Task 8.11: the dock-type band window has no title bar, so quit lives here.
 document.getElementById("quit")?.addEventListener("click", () => void window.app?.invoke("quit"));
 
-if (interview) {
+if (interview || chat) {
   const view = document.getElementById("interview-view");
   if (view) view.hidden = false;
+  if (chat) document.body.classList.add("chat");
+  if (params.get("band") === "1") document.body.classList.add("band-hints");
 
   const protection = document.getElementById("protection");
   const toggle = document.getElementById("hideToggle") as HTMLButtonElement | null;
@@ -55,24 +59,23 @@ if (interview) {
   const warmup = document.getElementById("warmup-notice");
   if (warmup) window.app?.on("warm-state", (s) => renderWarmupNotice(warmup, s.state, s.llm));
 
-  // Hint stream (11.7): the current hint repaints per chunk, the history only when it grows.
-  const current = document.getElementById("hint-current");
-  const history = document.getElementById("hint-history");
+  // Hint stream (11.7, 11.8e): a feed of the last 10 hints. A chunk of the streaming hint
+  // repaints only its own list; a new hint, discard or error repaints the feed.
+  const feedEl = document.getElementById("hint-feed");
   const error = document.getElementById("hint-error");
   const feed = new HintFeed();
-  let shown = -1;
   let lastId = -1;
   window.app?.on("hint", (e) => {
     feed.apply(e);
-    if (current) renderBullets(current, feed.current);
-    // 11.8d: a new hint jumps into view once; instant, smooth scroll does not run in the unfocused band.
-    if (current && e.delta !== undefined && e.id !== lastId) {
-      lastId = e.id;
-      current.scrollIntoView({ block: "start" });
+    const hints = feed.feed;
+    if (feedEl) {
+      const last = feedEl.lastElementChild as HTMLElement | null;
+      if (e.id === lastId && !e.discard && !e.error && last && hints.length === feedEl.childElementCount) renderBullets(last, hints.at(-1)!);
+      else renderFeed(feedEl, hints);
+      // 11.8d: a new hint jumps into view once; instant, smooth scroll does not run in the unfocused band.
+      if (e.delta !== undefined && e.id !== lastId) (feedEl.lastElementChild as HTMLElement | null)?.scrollIntoView({ block: "start" });
     }
-    const earlier = feed.earlier;
-    if (history && earlier.length !== shown) renderHistory(history, earlier);
-    shown = earlier.length;
+    if (e.delta !== undefined) lastId = e.id;
     if (error) {
       error.textContent = feed.error;
       error.hidden = !feed.error;
@@ -84,6 +87,9 @@ if (interview) {
   const partials = new Map<Turn["role"], string>();
   const paint = (): void => {
     if (transcript) renderTranscript(transcript, [...turns, ...[...partials].map(([role, text]) => ({ role, text }))]);
+    // The chat window follows the newest line: it never has focus and has no scroll hotkeys.
+    const el = document.scrollingElement;
+    if (chat && el) el.scrollTop = el.scrollHeight;
   };
   window.app?.on("transcript", (t) => {
     turns.push(t);

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import { bindDelete, renderBullets, renderHistory, renderTranscript, ROLE_LABEL } from "../src/renderer/overlay";
+import { bindDelete, renderBullets, renderFeed, renderTranscript, ROLE_LABEL } from "../src/renderer/overlay";
 
 describe("hint overlay (7.4)", () => {
   it("renders the current hint as bullets and reflects streaming updates", () => {
@@ -32,16 +32,11 @@ describe("hint overlay (7.4)", () => {
     expect(rows.map((r) => r.querySelector(".text")?.textContent)).toEqual(["Tell me about X", "Sure"]);
   });
 
-  it("renders earlier hints with their source and bullets", () => {
-    const el = document.createElement("ul");
-    renderHistory(el, [
-      { ts: 1, source: "p1", bullets: ["a", "b"] },
-      { ts: 2, source: "p2", bullets: ["c"] },
-    ]);
-    const items = [...el.querySelectorAll("li.hint")];
-    expect(items.map((i) => (i as HTMLElement).dataset.source)).toEqual(["p1", "p2"]);
-    expect([...items[0].querySelectorAll("li")].map((li) => li.textContent)).toEqual(["a", "b"]);
-    expect([...items[1].querySelectorAll("li")].map((li) => li.textContent)).toEqual(["c"]);
+  it("renders the hint feed, one list per hint, oldest first (11.8e)", () => {
+    const el = document.createElement("div");
+    renderFeed(el, [["a", "b"], ["c"]]);
+    const lists = [...el.querySelectorAll("ul.hint")];
+    expect(lists.map((u) => [...u.querySelectorAll("li")].map((li) => li.textContent))).toEqual([["a", "b"], ["c"]]);
   });
 
   it("asks to delete the session when the delete control is clicked", () => {

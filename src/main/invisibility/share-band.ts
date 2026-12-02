@@ -63,6 +63,12 @@ export function bandWindowBounds(mon: Monitor, band: number, width = BAND_WINDOW
   return { x: mon.x + Math.round((mon.width - w) / 2), y: mon.y, width: w, height: band };
 }
 
+/** Chat window (11.8e): transcript only, left of the hint window, cut at the monitor's left edge. */
+export function chatWindowBounds(mon: Monitor, band: number, hint: Bounds, width = NOTIFY_WINDOW_WIDTH): Bounds {
+  const x = Math.max(mon.x, hint.x - width);
+  return { x, y: mon.y, width: hint.x - x, height: band };
+}
+
 export const NOTIFY_WINDOW_WIDTH = 400;
 
 /** Notification window bounds (8.13): in the band right next to the hint window,

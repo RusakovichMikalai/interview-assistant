@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HintFeed, parseBullets } from "../src/renderer/hint-feed";
+import { FEED_SIZE, HintFeed, parseBullets } from "../src/renderer/hint-feed";
 
 describe("parseBullets (11.7)", () => {
   it("strips list markers and blank lines", () => {
@@ -8,21 +8,30 @@ describe("parseBullets (11.7)", () => {
 });
 
 describe("HintFeed (11.7)", () => {
-  it("streams, finishes, then keeps the hint on NONE and discard", () => {
+  it("streams, finishes, skips NONE and drops a discarded hint", () => {
     const f = new HintFeed();
     f.apply({ id: 1, delta: "- a", source: "p1" });
     f.apply({ id: 1, delta: "b\n- c" });
-    expect(f.current).toEqual(["ab", "c"]);
+    expect(f.feed).toEqual([["ab", "c"]]);
     f.apply({ id: 1, done: true });
-    expect(f.current).toEqual(["ab", "c"]);
-    expect(f.earlier).toEqual([]);
+    expect(f.feed).toEqual([["ab", "c"]]);
     f.apply({ id: 2, done: true }); // NONE reply
-    expect(f.current).toEqual(["ab", "c"]);
+    expect(f.feed).toEqual([["ab", "c"]]);
     f.apply({ id: 3, delta: "- x" });
-    expect(f.current).toEqual(["x"]);
-    expect(f.earlier).toHaveLength(1);
+    expect(f.feed).toEqual([["ab", "c"], ["x"]]);
     f.apply({ id: 3, discard: true });
-    expect(f.current).toEqual(["ab", "c"]);
+    expect(f.feed).toEqual([["ab", "c"]]);
+  });
+
+  it("holds at most 10 hints; the 11th drops the oldest from the window, not from history (11.8e)", () => {
+    const f = new HintFeed();
+    for (let id = 1; id <= 10; id++) f.apply({ id, delta: `- h${id}`, done: true });
+    expect(f.feed).toHaveLength(FEED_SIZE);
+    f.apply({ id: 11, delta: "- h11" });
+    expect(f.feed).toHaveLength(FEED_SIZE);
+    expect(f.feed[0]).toEqual(["h2"]);
+    expect(f.feed.at(-1)).toEqual(["h11"]);
+    expect(f.history).toHaveLength(10);
   });
 
   it("shows an error until the next hint", () => {

@@ -42,11 +42,19 @@ A hint SHALL be shown as 3 to 5 short bullets in the interview language and SHAL
 
 #### Scenario: Hint in the Linux band (Linux only)
 - **WHEN** the hint window sits in the Linux capture-free band
-- **THEN** the hint keeps the same format and prompt as elsewhere (not shortened for the band), the part that does not fit, the transcript and the history scroll inside the band by hotkey, and the window never grows into the shared area
+- **THEN** the hint keeps the same format and prompt as elsewhere (not shortened for the band), the part that does not fit and earlier hints scroll inside the band by hotkey (the transcript lives in the chat window left of the hints), and the window never grows into the shared area
 
 #### Scenario: New hint is easy to find
 - **WHEN** a new hint starts streaming while the user has scrolled elsewhere in the hint window
 - **THEN** the window jumps at once (no animation) to the start of the new hint, its first line has a soft background highlight, and the view does not move again while the rest of the hint streams in
+
+#### Scenario: Hint feed
+- **WHEN** hints of a session arrive one after another
+- **THEN** the hint window shows them as a feed, oldest first, newest at the bottom; only the newest hint has its first line highlighted; the scroll hotkeys move through the feed
+
+#### Scenario: Hint feed holds 10 hints
+- **WHEN** the 11th hint of a session starts
+- **THEN** the oldest hint leaves the hint window, so it shows at most 10 hints; the removed hint stays in the saved session history
 
 ### Requirement: Transcript and hint history
 The application SHALL show a live transcript with role labels and SHALL keep earlier hints of the session scrollable. Session data SHALL stay on the device and SHALL be deleted on request.

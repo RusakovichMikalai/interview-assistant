@@ -22,6 +22,9 @@ export function parseBullets(text: string): string[] {
     .filter(Boolean);
 }
 
+/** Hints the window holds at once (11.8e): the 11th drops the oldest. */
+export const FEED_SIZE = 10;
+
 export class HintFeed {
   /** Finished hints, oldest first. */
   readonly history: HintRecord[] = [];
@@ -51,14 +54,11 @@ export class HintFeed {
     }
   }
 
-  /** Bullets on screen: the streaming hint, else the last finished one. */
-  get current(): string[] {
-    if (this.live) return parseBullets(this.live.text);
-    return this.history.at(-1)?.bullets ?? [];
-  }
-
-  /** History below the current hint (the last finished one is on top while nothing streams). */
-  get earlier(): HintRecord[] {
-    return this.live ? this.history : this.history.slice(0, -1);
+  /** Hints on screen (11.8e), oldest first: the finished ones plus the streaming one,
+   *  at most FEED_SIZE; older hints leave the window but stay in history. */
+  get feed(): string[][] {
+    const all = this.history.map((h) => h.bullets);
+    if (this.live) all.push(parseBullets(this.live.text));
+    return all.slice(-FEED_SIZE);
   }
 }

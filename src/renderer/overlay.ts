@@ -1,6 +1,5 @@
 // Hint overlay rendering (answer-hints spec, task 7.4). Pure DOM painters for the
-// three live panes - the streaming bullets of the current hint, the role-labelled
-// transcript, and the scrollable hint history - plus the session-delete control.
+// live panes - the role-labelled transcript and the hint feed - plus the session-delete control.
 // Session data lives on disk in SessionStore (main); delete here only asks the
 // main process to erase it. Types mirror shared/llm.ts and hints/sessions.ts
 // (the renderer tsconfig keeps src/main and src/shared out of its rootDir, so they
@@ -54,18 +53,14 @@ export function renderTranscript(el: HTMLElement, turns: Turn[]): void {
   );
 }
 
-/** Paint the session's earlier hints, oldest first, each tagged with the source
- *  that served it. The container scrolls (overflow handled in CSS). */
-export function renderHistory(el: HTMLElement, hints: HintRecord[]): void {
+/** Paint the hint feed (11.8e), oldest first, one bullet list per hint. */
+export function renderFeed(el: HTMLElement, hints: string[][]): void {
   el.replaceChildren(
     ...hints.map((h) => {
-      const item = document.createElement("li");
-      item.className = "hint";
-      item.dataset.source = h.source;
       const ul = document.createElement("ul");
-      renderBullets(ul, h.bullets);
-      item.append(ul);
-      return item;
+      ul.className = "hint";
+      renderBullets(ul, h);
+      return ul;
     }),
   );
 }

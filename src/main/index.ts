@@ -4,7 +4,7 @@ import { SettingsStore } from "./settings-store";
 import { applyContentProtection } from "./invisibility/protection";
 import type { ContentProtection } from "../shared/invisibility";
 import { applyWindowFlags } from "./invisibility/window-flags";
-import { ShareBand, bandBarriers, bandWindowBounds, notifyWindowBounds, reserveBand, shareNotice, type BandResult, type Bounds, type ShareNotice } from "./invisibility/share-band";
+import { ShareBand, bandBarriers, bandWindowBounds, chatWindowBounds, notifyWindowBounds, reserveBand, shareNotice, type BandResult, type Bounds, type ShareNotice } from "./invisibility/share-band";
 import { holdBarriers, type BarrierHandle } from "./invisibility/x11-barrier";
 import { hostPlatform } from "./modes/availability";
 import { DEFAULT_BINDINGS, registerHotkeys, type HotkeyAction } from "./invisibility/hotkeys";
@@ -33,6 +33,8 @@ const shareBand = process.platform === "linux" ? new ShareBand() : null;
 let barrier: BarrierHandle | undefined;
 // Notification window in the band (8.13); undefined without the band.
 let notifyWin: BrowserWindow | undefined;
+// Chat window in the band (11.8e): transcript only, left of the hints; undefined without the band.
+let chatWin: BrowserWindow | undefined;
 // Dev builds only (11.7): question input outside the band, which the mouse cannot enter.
 let devWin: BrowserWindow | undefined;
 // Hide toggle of the current hint window; the renderer button reaches it over IPC (11.4).
@@ -95,23 +97,32 @@ function createWindow(band?: BandResult): BrowserWindow {
     show: true,
     webPreferences: webPreferences(),
   });
-  void win.loadFile(path.join(__dirname, "..", "renderer", "index.html"), { query: { view: "interview", ...(app.isPackaged || inBand ? {} : { dev: "1" }) } });
+  // band=1 (11.8e): the transcript lives in the chat window, the hint window shows only hints.
+  void win.loadFile(path.join(__dirname, "..", "renderer", "index.html"), { query: { view: "interview", ...(inBand ? { band: "1" } : app.isPackaged ? {} : { dev: "1" }) } });
   // Panel-like band (8.10): maximized windows on the camera monitor start below the band.
   // X11 native handle is the window XID (unsigned long, low 32 bits are the id).
   if (band?.ok && !reserveBand(win.getNativeWindowHandle().readUInt32LE(0), band.monitor, band.band))
     console.warn("xprop failed: maximized windows will cover the band area");
   // Transparent window needs an opaque page, otherwise the hint text floats over whatever is behind.
   // Larger font (8.7): the band is read at a glance under the camera.
-  if (inBand) win.webContents.on("did-finish-load", () => void win.webContents.insertCSS("html { background: #fff; } body { font-size: 16px; line-height: 1.35; }"));
+  if (inBand) win.webContents.on("did-finish-load", () => void win.webContents.insertCSS(BAND_CSS));
   // In the band the share notice lives in the notification window (8.13); a refusal stays here.
-  if (band?.ok) notifyWin = createNotifyWindow(notifyWindowBounds(band.monitor, band.band, inBand!), shareNotice(band));
+  if (band?.ok) {
+    notifyWin = createNotifyWindow(notifyWindowBounds(band.monitor, band.band, inBand!), shareNotice(band));
+    chatWin = createBandSideWindow(chatWindowBounds(band.monitor, band.band, inBand!));
+    void chatWin.loadFile(path.join(__dirname, "..", "renderer", "index.html"), { query: { view: "chat" } });
+    chatWin.webContents.on("did-finish-load", () => void chatWin?.webContents.insertCSS(BAND_CSS));
+  }
   else if (band) win.webContents.once("did-finish-load", () => win.webContents.send("share-notice", shareNotice(band)));
   if (band?.ok) win.webContents.once("did-finish-load", () => void bandSelfCheck(win, band.monitor.width, band.monitor.height - band.band));
   return win;
 }
 
-// Notification window (8.13): second band window right of the hints, same band flags.
-function createNotifyWindow(bounds: Bounds, notice: ShareNotice): BrowserWindow {
+// Transparent band windows need an opaque page; larger font (8.7): the band is read at a glance under the camera.
+const BAND_CSS = "html { background: #fff; } body { font-size: 16px; line-height: 1.35; }";
+
+// Unfocusable band window beside the hints (notifications 8.13, chat 11.8e), same band flags.
+function createBandSideWindow(bounds: Bounds): BrowserWindow {
   const w = new BrowserWindow({
     ...bounds,
     frame: false, resizable: false, maxHeight: bounds.height, transparent: true, hasShadow: false, alwaysOnTop: true, type: "dock",
@@ -119,6 +130,12 @@ function createNotifyWindow(bounds: Bounds, notice: ShareNotice): BrowserWindow 
     webPreferences: webPreferences(),
   });
   applyWindowFlags(w, true);
+  return w;
+}
+
+// Notification window (8.13): band window right of the hints.
+function createNotifyWindow(bounds: Bounds, notice: ShareNotice): BrowserWindow {
+  const w = createBandSideWindow(bounds);
   void w.loadFile(path.join(__dirname, "..", "renderer", "notify.html"));
   w.webContents.once("did-finish-load", () => w.webContents.send("share-notice", notice));
   return w;
@@ -208,6 +225,12 @@ function startSttProcess(): void {
   });
 }
 
+// Transcript goes to the band chat window (11.8e), else to the hint window.
+function toTranscript(win: BrowserWindow, channel: string, payload: unknown): void {
+  const w = chatWin ?? win;
+  if (!w.isDestroyed()) w.webContents.send(channel, payload);
+}
+
 // Linux: both channels -> STT; interviewer finals ask for hints, candidate finals become context.
 async function startAudio(win: BrowserWindow): Promise<void> {
   if (process.platform !== "linux" || !sttProc || !store) return;
@@ -218,7 +241,7 @@ async function startAudio(win: BrowserWindow): Promise<void> {
   const aec = await startEchoCancel(mic.source);
   if (interviewWin !== win) return void aec?.stop();
   if (!aec) notify("Echo cancellation is unavailable: use headphones, or the interviewer may be transcribed as you.");
-  const toWin = (channel: string, payload: unknown) => !win.isDestroyed() && win.webContents.send(channel, payload);
+  const toWin = (channel: string, payload: unknown) => toTranscript(win, channel, payload);
   const stopAudio = startSessionAudio({
     stt: sttProc,
     micSource: aec?.source ?? mic.source,
@@ -276,7 +299,7 @@ async function startInterview(): Promise<void> {
     language: s.language,
     latency: new LatencyLog(realTimers),
     send: (e) => toWin("hint", e),
-    onTurn: (t) => toWin("transcript", t),
+    onTurn: (t) => toTranscript(win, "transcript", t),
   });
   // Initial notice once the page listens; later changes go through the session callback.
   win.webContents.once("did-finish-load", () => win.webContents.send("warm-state", warmState(sess.warmState, sess.router.head())));
@@ -314,8 +337,8 @@ function stopInterview(): void {
   (settingsWin && !settingsWin.isDestroyed() ? settingsWin : (settingsWin = createSettingsWindow())).show();
   shell.state = "settings";
   syncLevels();
-  for (const w of [notifyWin, interviewWin, devWin]) if (w && !w.isDestroyed()) w.destroy();
-  notifyWin = interviewWin = devWin = undefined;
+  for (const w of [notifyWin, chatWin, interviewWin, devWin]) if (w && !w.isDestroyed()) w.destroy();
+  notifyWin = chatWin = interviewWin = devWin = undefined;
 }
 
 app.whenReady().then(async () => {
