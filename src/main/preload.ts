@@ -4,7 +4,7 @@ import { contextBridge, ipcRenderer } from "electron";
 // allowlisted channels; anything else is rejected here, before it hits IPC.
 // Runs in a sandboxed context, so the lists live inline (no local requires).
 // Keep in sync with the ipcMain.handle calls in index.ts and Window.app in the renderer.
-const INVOKE = new Set(["toggle-hide", "quit", "start-interview", "stop-interview", "settings-get", "settings-save",
+const INVOKE = new Set(["toggle-hide", "quit", "start-interview", "stop-interview", "settings-get", "settings-save", "hotkeys-get",
   "profiles-list", "profile-add", "profile-edit", "profile-delete", "profile-active", "profile-primary", "profile-move", "profile-test", "profiles-settled", "levels", "mic-list", "mic-select",
   // Dev builds only: main registers no handler when packaged (11.7).
   "dev-question"]);

@@ -54,3 +54,8 @@ body.chat > :not(#interview-view), body.chat #interview-view > :not(#transcript)
 #precheck-meters .fill { height: 100%; background: #3fb950; transition: width 80ms linear; }
 #precheck-meters .meter[data-silent="true"] .label { color: #b7791f; }
 #precheck-warnings .warning { color: #b7791f; }
+
+/* Hotkeys tab (11.10a) */
+[data-tab="hotkeys"] table { border-collapse: collapse; }
+[data-tab="hotkeys"] td, [data-tab="hotkeys"] th { padding: 4px 12px 4px 0; text-align: left; }
+[data-tab="hotkeys"] kbd { font-family: monospace; white-space: nowrap; }

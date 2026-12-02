@@ -5,6 +5,7 @@ import { interviewTab } from "./interview.js";
 import { llmTab } from "./llm.js";
 import { audioTab } from "./audio.js";
 import { generalTab } from "./general.js";
+import { hotkeysTab } from "./hotkeys.js";
 
 export interface Tab {
   id: string;
@@ -13,7 +14,7 @@ export interface Tab {
   mount(el: HTMLElement): void;
 }
 
-export const TABS: readonly Tab[] = [interviewTab, llmTab, audioTab, generalTab];
+export const TABS: readonly Tab[] = [interviewTab, llmTab, audioTab, generalTab, hotkeysTab];
 
 /** Build the tab bar and panels; the first tab opens. Panels mount lazily, so a
  *  tab nobody opens costs nothing. Returns the selector for programmatic switching. */

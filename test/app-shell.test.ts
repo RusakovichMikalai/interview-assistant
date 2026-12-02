@@ -2,6 +2,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { AppShell } from "../src/main/app-state";
 import { TABS, buildTabs, type Tab } from "../src/renderer/tabs/index";
+import { hotkeysTab } from "../src/renderer/tabs/hotkeys";
+import { DEFAULT_BINDINGS, HOTKEY_ACTIONS } from "../src/main/invisibility/hotkeys";
 
 // Task 11.10: app states in main and the tab registry of the Settings window.
 describe("settings lock", () => {
@@ -21,8 +23,20 @@ describe("settings lock", () => {
 describe("tab registry", () => {
   const els = () => [document.createElement("nav"), document.createElement("div")] as const;
 
-  it("puts the Interview tab first, then LLM, Audio and General", () => {
-    expect(TABS.map((t) => t.id)).toEqual(["interview", "llm", "audio", "general"]);
+  it("puts the Interview tab first, then LLM, Audio, General and Hotkeys", () => {
+    expect(TABS.map((t) => t.id)).toEqual(["interview", "llm", "audio", "general", "hotkeys"]);
+  });
+
+  it("lists every hotkey action with its key and an explanation (11.10a)", async () => {
+    const el = document.createElement("div");
+    window.app = { invoke: vi.fn(async () => DEFAULT_BINDINGS) } as unknown as typeof window.app;
+    hotkeysTab.mount(el);
+    await vi.waitFor(() => expect(el.querySelectorAll("tbody tr").length).toBe(HOTKEY_ACTIONS.length));
+    const rows = [...el.querySelectorAll<HTMLTableRowElement>("tbody tr")].map((r) => [...r.cells].map((c) => c.textContent));
+    expect(rows[0][0]).toMatch(/^(Ctrl|Cmd)\+Shift\+Space$/);
+    // Every action has its own explanation, not the raw action id fallback.
+    rows.forEach(([, what], i) => expect(what).not.toBe(Object.keys(DEFAULT_BINDINGS)[i]));
+    window.app = undefined as unknown as typeof window.app;
   });
 
   it("builds one tab and panel per entry, opens the first and mounts others on first open", () => {

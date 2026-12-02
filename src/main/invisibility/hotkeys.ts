@@ -13,6 +13,7 @@ export type HotkeyAction =
   | "scroll-right"
   | "toggle-hide"
   | "toggle-click-through"
+  | "toggle-mic"
   | "stop-interview"
   | "quit";
 
@@ -24,6 +25,7 @@ export const HOTKEY_ACTIONS: readonly HotkeyAction[] = [
   "scroll-right",
   "toggle-hide",
   "toggle-click-through",
+  "toggle-mic",
   "stop-interview",
   "quit",
 ];
@@ -39,6 +41,8 @@ export const DEFAULT_BINDINGS: HotkeyBindings = {
   "scroll-right": "CommandOrControl+Shift+Right",
   "toggle-hide": "CommandOrControl+Shift+H",
   "toggle-click-through": "CommandOrControl+Shift+T",
+  // 11.10b: X, not M - Ctrl+Shift+M is the Teams mute and a global binding would steal it.
+  "toggle-mic": "CommandOrControl+Shift+X",
   // App shell (11.10): back to the Settings state; the band is mouse-free, so it needs a key.
   "stop-interview": "CommandOrControl+Shift+E",
   // Linux band (8.12): the pointer barrier keeps the mouse off the close button, so quit needs a key.

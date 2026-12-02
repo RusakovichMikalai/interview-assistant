@@ -23,6 +23,8 @@ export interface SessionAudioOptions {
   /** A recorder ended while the session was running. */
   onDead(channel: Channel, reason: string): void;
   record?: (source: string) => Recorder;
+  /** 11.10b: while true the candidate channel sends silence, so VAD ends the open segment. */
+  micMuted?: () => boolean;
 }
 
 const SYSTEM_SOURCE = "@DEFAULT_MONITOR@";
@@ -46,9 +48,14 @@ export function startSessionAudio(o: SessionAudioOptions): () => void {
     rec.pcm.on("data", (chunk: Buffer) => {
       pending = pending.length ? Buffer.concat([pending, chunk]) : chunk;
       const whole = pending.length - (pending.length % FRAME_BYTES);
+      const mute = channel === "candidate" && !!o.micMuted?.();
       for (let off = 0; off < whole; off += FRAME_BYTES)
         // Copy: postMessage clones the whole ArrayBuffer behind a view (up to 64 KB per 640-byte frame).
-        o.stt.postMessage({ type: "audio", channel, pcm: new Uint8Array(pending.subarray(off, off + FRAME_BYTES)) });
+        o.stt.postMessage({
+          type: "audio",
+          channel,
+          pcm: mute ? new Uint8Array(FRAME_BYTES) : new Uint8Array(pending.subarray(off, off + FRAME_BYTES)),
+        });
       pending = pending.subarray(whole);
     });
     // error and exit can both fire for one failure; report it once, and never after stop.

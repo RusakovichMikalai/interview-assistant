@@ -56,6 +56,8 @@ let stopLevels: (() => void) | undefined;
 let mic: MicChoice = resolveMic(null, []);
 // Session audio -> STT -> hints (11.8c); stops with the interview and flushes STT.
 let stopSessionAudio: (() => void) | undefined;
+// 11.10b: candidate mic muted by hotkey; read per audio chunk, reset at each interview start.
+let micMuted = false;
 function syncLevels(): void {
   const run = levelsWanted && shell.state === "settings" && process.platform === "linux" && !!settingsWin && !settingsWin.isDestroyed();
   if (run && !stopLevels) {
@@ -207,6 +209,10 @@ function registerSessionHotkeys(win: BrowserWindow, inBand = false): void {
       vis.clickThrough = !vis.clickThrough;
       reapply();
     },
+    "toggle-mic": () => {
+      micMuted = !micMuted;
+      notify(micMuted ? "Microphone off: your speech is not transcribed" : "Microphone on", "info");
+    },
     "stop-interview": stopInterview,
     quit: () => app.quit(),
   });
@@ -244,8 +250,10 @@ async function startAudio(win: BrowserWindow): Promise<void> {
   if (interviewWin !== win) return void aec?.stop();
   if (!aec) notify("Echo cancellation is unavailable: use headphones, or the interviewer may be transcribed as you.");
   const toWin = (channel: string, payload: unknown) => toTranscript(win, channel, payload);
+  micMuted = false;
   const stopAudio = startSessionAudio({
     stt: sttProc,
+    micMuted: () => micMuted,
     micSource: aec?.source ?? mic.source,
     onEvent: (role, e) => {
       if (e.type === "partial") return void toWin("transcript-partial", { role, text: e.text });
@@ -371,6 +379,7 @@ ipcMain.handle("start-interview", () => startInterview());
 // Same as the stop-interview hotkey; lets the e2e test (and a later overlay button) leave Interview.
 ipcMain.handle("stop-interview", () => stopInterview());
 ipcMain.handle("settings-get", () => store?.get());
+ipcMain.handle("hotkeys-get", () => DEFAULT_BINDINGS);
 // Settings-changing calls are rejected in Interview (app-shell spec). Only the General
 // fields are taken from the renderer; normalizeSettings drops invalid values.
 ipcMain.handle(

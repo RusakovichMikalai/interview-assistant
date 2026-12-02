@@ -60,6 +60,8 @@ export type InvokeMap = {
   "start-interview": [[], void];
   "stop-interview": [[], void];
   "settings-get": [[], GeneralSettings];
+  /** action -> Electron accelerator, as main registers them. */
+  "hotkeys-get": [[], Record<string, string>];
   // Rejected by main while in Interview (app-shell spec).
   "settings-save": [[Partial<GeneralSettings>], GeneralSettings];
   "profiles-list": [[], ProfileList];

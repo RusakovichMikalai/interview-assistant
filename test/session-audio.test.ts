@@ -35,6 +35,21 @@ describe("session audio -> STT (11.8c)", () => {
     ]);
   });
 
+  it("sends silence for the muted mic and leaves system audio as is (11.10b)", () => {
+    const f = fakes();
+    let muted = true;
+    startSessionAudio({ stt: f.stt, micSource: "m", micMuted: () => muted, onEvent: () => {}, onDead: () => {}, record: f.record });
+    f.recs[1].pcm.write(Buffer.alloc(FRAME_BYTES, 7));
+    f.recs[0].pcm.write(Buffer.alloc(FRAME_BYTES, 7));
+    muted = false;
+    f.recs[1].pcm.write(Buffer.alloc(FRAME_BYTES, 7));
+    expect(f.posted.map((m) => [m.channel, Math.max(...m.pcm!)])).toEqual([
+      ["candidate", 0],
+      ["interviewer", 7],
+      ["candidate", 7],
+    ]);
+  });
+
   it("routes STT events by channel and ignores other messages", () => {
     const f = fakes();
     const got: unknown[] = [];
