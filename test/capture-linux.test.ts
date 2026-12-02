@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_MIC, parseInputs, resolveMic, wavHeader, STT_FORMAT } from "../src/main/capture/linux";
+import { DEFAULT_MIC, echoCancelConf, parseInputs, resolveMic, wavHeader, STT_FORMAT } from "../src/main/capture/linux";
 
 describe("wav header (4.3 verify)", () => {
   it("writes a canonical 44-byte PCM header for the STT format", () => {
@@ -58,5 +58,18 @@ describe("mic source choice (11.8b)", () => {
       device: "default microphone",
       missing: "alsa_input.unplugged",
     });
+  });
+});
+
+describe("echo-cancel config (4.4)", () => {
+  it("targets the chosen mic and uses the sink monitor as reference", () => {
+    const c = echoCancelConf("alsa_input.usb-mic", "ia-aec-1");
+    expect(c).toContain("monitor.mode = true");
+    expect(c).toContain("webrtc.noise_suppression = false");
+    expect(c).toContain('target.object = "alsa_input.usb-mic"');
+    expect(c).toContain('node.name = "ia-aec-1"');
+  });
+  it("leaves the OS default mic untargeted so it follows the default", () => {
+    expect(echoCancelConf(DEFAULT_MIC, "ia-aec-1")).not.toContain("target.object");
   });
 });

@@ -8,6 +8,9 @@
 // source; upgrade to a native libpipewire addon if that becomes a hard requirement.
 
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Readable } from "node:stream";
 
 export interface PcmFormat {
@@ -114,4 +117,74 @@ export function wavHeader(dataLen: number, fmt: PcmFormat = STT_FORMAT): Buffer 
   b.write("data", 36);
   b.writeUInt32LE(dataLen, 40);
   return b;
+}
+
+/**
+ * PipeWire config that runs only the echo-cancel module (task 4.4, design D2 echo line):
+ * WebRTC AEC on `mic`, with the default sink's monitor (the interviewer channel) as
+ * the far-end reference (`monitor.mode`, so playback is not rerouted), exposed as
+ * source `name`. Strings go in JSON quotes, which the SPA config syntax accepts.
+ */
+export function echoCancelConf(mic: string, name: string): string {
+  const target = mic === DEFAULT_MIC ? "" : ` target.object = ${JSON.stringify(mic)}`;
+  return `context.spa-libs = {
+  audio.convert.* = audioconvert/libspa-audioconvert
+  support.* = support/libspa-support
+}
+context.modules = [
+  { name = libpipewire-module-rt flags = [ ifexists nofail ] }
+  { name = libpipewire-module-protocol-native }
+  { name = libpipewire-module-client-node }
+  { name = libpipewire-module-adapter }
+  { name = libpipewire-module-echo-cancel
+    args = {
+      library.name = aec/libspa-aec-webrtc
+      monitor.mode = true
+      # WebRTC noise suppression costs T-one words (A/B on a live mic: WER 28% -> 20%).
+      aec.args = { webrtc.noise_suppression = false }
+      audio.channels = 1
+      audio.position = [ MONO ]
+      capture.props = { node.name = ${JSON.stringify(`${name}-capture`)}${target} }
+      source.props = { node.name = ${JSON.stringify(name)} node.description = "Interview Assistant mic (echo-cancelled)" priority.session = 0 }
+    }
+  }
+]
+`;
+}
+
+export interface EchoCancel {
+  /** Source to record instead of the raw mic. */
+  source: string;
+  stop(): void;
+}
+
+/**
+ * Start the canceller as a child `pipewire` process (ships with the PipeWire stack, like
+ * parecord): its nodes vanish with the process, so a crash leaves no module loaded in
+ * the user's audio server. Resolves null when PipeWire or the module is missing or the
+ * source does not appear within `timeoutMs`; the caller then records the raw mic.
+ */
+export function startEchoCancel(mic: string, timeoutMs = 3000): Promise<EchoCancel | null> {
+  const name = `interview-assistant-aec-${process.pid}`;
+  const conf = join(tmpdir(), `${name}.conf`);
+  writeFileSync(conf, echoCancelConf(mic, name));
+  const proc = spawn("pipewire", ["-c", conf], { stdio: "ignore" });
+  const stop = (): void => {
+    proc.kill("SIGTERM");
+    rmSync(conf, { force: true });
+  };
+  let dead = false;
+  proc.on("error", () => (dead = true));
+  proc.on("exit", () => (dead = true));
+  const deadline = Date.now() + timeoutMs;
+  return new Promise((resolve) => {
+    const poll = (): void => {
+      if (dead || Date.now() > deadline) return void (stop(), resolve(null));
+      execFile("pactl", ["list", "short", "sources"], (err, out) => {
+        if (!err && out.split("\n").some((l) => l.split("\t")[1] === name)) resolve({ source: name, stop });
+        else setTimeout(poll, 100);
+      });
+    };
+    poll();
+  });
 }
