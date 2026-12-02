@@ -61,9 +61,15 @@ if (interview) {
   const error = document.getElementById("hint-error");
   const feed = new HintFeed();
   let shown = -1;
+  let lastId = -1;
   window.app?.on("hint", (e) => {
     feed.apply(e);
     if (current) renderBullets(current, feed.current);
+    // 11.8d: a new hint jumps into view once; instant, smooth scroll does not run in the unfocused band.
+    if (current && e.delta !== undefined && e.id !== lastId) {
+      lastId = e.id;
+      current.scrollIntoView({ block: "start" });
+    }
     const earlier = feed.earlier;
     if (history && earlier.length !== shown) renderHistory(history, earlier);
     shown = earlier.length;
