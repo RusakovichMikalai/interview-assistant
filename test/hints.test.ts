@@ -82,6 +82,9 @@ describe("trigger modes (7.2)", () => {
 
   it("detects questions in ru and en", () => {
     expect(looksLikeQuestion("Расскажи о себе")).toBe(true);
+    // T-one gives no punctuation, so the polite imperative must match on its own.
+    expect(looksLikeQuestion("расскажите о своём опыте с angular")).toBe(true);
+    expect(looksLikeQuestion("объясните разницу")).toBe(true);
     expect(looksLikeQuestion("What is REST?")).toBe(true);
     expect(looksLikeQuestion("Договорились.")).toBe(false);
   });

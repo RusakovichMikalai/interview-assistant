@@ -8,7 +8,7 @@ const INVOKE = new Set(["toggle-hide", "quit", "start-interview", "stop-intervie
   "profiles-list", "profile-add", "profile-edit", "profile-delete", "profile-active", "profile-primary", "profile-move", "profile-test", "profiles-settled", "levels", "mic-list", "mic-select",
   // Dev builds only: main registers no handler when packaged (11.7).
   "dev-question"]);
-const ON = new Set(["share-notice", "session-action", "notify", "protection", "warm-state", "hint", "transcript", "levels"]);
+const ON = new Set(["share-notice", "session-action", "notify", "protection", "warm-state", "hint", "transcript", "transcript-partial", "levels"]);
 
 // Both windows (hints, notification) share this preload and the same object.
 contextBridge.exposeInMainWorld("app", {

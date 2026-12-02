@@ -92,6 +92,8 @@ export type OnMap = {
   "warm-state": { state: WarmState; llm: string };
   hint: HintEvent;
   transcript: Turn;
+  /** Open STT segment of a speaker (11.8c); empty text clears it. */
+  "transcript-partial": Turn;
   levels: ChannelState[];
 };
 

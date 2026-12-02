@@ -74,9 +74,19 @@ if (interview) {
   });
   const transcript = document.getElementById("transcript");
   const turns: Turn[] = [];
+  // Partials (11.8c) show after the finished turns until their final arrives.
+  const partials = new Map<Turn["role"], string>();
+  const paint = (): void => {
+    if (transcript) renderTranscript(transcript, [...turns, ...[...partials].map(([role, text]) => ({ role, text }))]);
+  };
   window.app?.on("transcript", (t) => {
     turns.push(t);
-    if (transcript) renderTranscript(transcript, turns);
+    paint();
+  });
+  window.app?.on("transcript-partial", (t) => {
+    if (t.text) partials.set(t.role, t.text);
+    else partials.delete(t.role);
+    paint();
   });
 
   // Task 8.7: scroll hotkeys page through whatever does not fit (the band is only ~150 px tall).

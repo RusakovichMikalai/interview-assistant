@@ -19,7 +19,8 @@ import { InterviewSession, type WarmState } from "./session";
 import { HintPipeline } from "./hints/pipeline";
 import { LatencyLog } from "./hints/latency";
 import { startLevels } from "./capture/levels";
-import { listInputs, resolveMic, type MicChoice } from "./capture/linux";
+import { listInputs, resolveMic, startEchoCancel, type MicChoice } from "./capture/linux";
+import { startSessionAudio } from "./capture/session-audio";
 
 // Entry for the Electron main process. Owns the hint window, the settings store
 // and the STT utility process. This is skeleton wiring; features land in later
@@ -51,6 +52,8 @@ let levelsWanted = false;
 let stopLevels: (() => void) | undefined;
 // Mic the meters record (11.8b); refreshed from settings and the live source list by mic-list/mic-select.
 let mic: MicChoice = resolveMic(null, []);
+// Session audio -> STT -> hints (11.8c); stops with the interview and flushes STT.
+let stopSessionAudio: (() => void) | undefined;
 function syncLevels(): void {
   const run = levelsWanted && shell.state === "settings" && process.platform === "linux" && !!settingsWin && !settingsWin.isDestroyed();
   if (run && !stopLevels) {
@@ -193,7 +196,44 @@ function registerSessionHotkeys(win: BrowserWindow, inBand = false): void {
 
 function startSttProcess(): void {
   // Separate OS process keeps heavy STT work off the UI thread (see design D3).
-  sttProc = utilityProcess.fork(path.join(__dirname, "..", "utility", "stt-process.js"));
+  const proc = utilityProcess.fork(path.join(__dirname, "..", "utility", "stt-process.js"));
+  sttProc = proc;
+  // shortcut: models from <app>/models (dev layout, not in git); move to the downloaded-model path when 5.x ships them.
+  const models = path.join(app.getAppPath(), "models");
+  proc.once("spawn", () =>
+    proc.postMessage({ type: "start", modelDir: path.join(models, "sherpa-onnx-streaming-t-one-russian-2025-09-08"), vadModel: path.join(models, "silero_vad.onnx") }),
+  );
+  proc.on("message", (m: { type?: string; message?: string }) => {
+    if (m?.type === "error") notify(`Speech recognition failed to start: ${m.message}`, "error");
+  });
+}
+
+// Linux: both channels -> STT; interviewer finals ask for hints, candidate finals become context.
+async function startAudio(win: BrowserWindow): Promise<void> {
+  if (process.platform !== "linux" || !sttProc || !store) return;
+  mic = resolveMic(store.get().micSource, await listInputs());
+  if (interviewWin !== win) return; // stopped while the sources were listed
+  if (mic.missing) notify(`Saved microphone "${mic.missing}" is not connected; using the system default.`);
+  // Task 4.4: speaker echo of the interviewer must not reach the candidate channel.
+  const aec = await startEchoCancel(mic.source);
+  if (interviewWin !== win) return void aec?.stop();
+  if (!aec) notify("Echo cancellation is unavailable: use headphones, or the interviewer may be transcribed as you.");
+  const toWin = (channel: string, payload: unknown) => !win.isDestroyed() && win.webContents.send(channel, payload);
+  const stopAudio = startSessionAudio({
+    stt: sttProc,
+    micSource: aec?.source ?? mic.source,
+    onEvent: (role, e) => {
+      if (e.type === "partial") return void toWin("transcript-partial", { role, text: e.text });
+      toWin("transcript-partial", { role, text: "" });
+      if (e.text) hints?.turn({ role, text: e.text });
+    },
+    onDead: (role, reason) =>
+      notify(`${role === "interviewer" ? "System audio" : "Microphone"} capture stopped (${reason}): no transcript from it`, "error"),
+  });
+  stopSessionAudio = () => {
+    stopAudio();
+    aec?.stop();
+  };
 }
 
 // "Start interview" (app-shell spec): band, IA-SHARE, barrier and session hotkeys on Linux
@@ -247,6 +287,7 @@ async function startInterview(): Promise<void> {
       (e: Error) => notify(`Pointer barrier failed, the mouse can enter the band: ${e.message}`),
     );
   registerSessionHotkeys(win, band?.ok ?? false);
+  void startAudio(win);
   if (band?.ok && !app.isPackaged) {
     devWin = new BrowserWindow({ width: 480, height: 160, title: "Dev question", webPreferences: webPreferences() });
     devWin.removeMenu();
@@ -260,6 +301,8 @@ function stopInterview(): void {
   if (shell.state !== "interview") return;
   globalShortcut.unregisterAll();
   toggleHide = undefined;
+  stopSessionAudio?.();
+  stopSessionAudio = undefined;
   hints?.cancel();
   hints = undefined;
   session?.dispose();
@@ -362,6 +405,7 @@ ipcMain.handle("profile-move", shell.lockedInInterview((_e: unknown, id: string,
 
 app.on("will-quit", () => {
   stopLevels?.();
+  stopSessionAudio?.();
   globalShortcut.unregisterAll();
   session?.dispose();
   barrier?.close();
