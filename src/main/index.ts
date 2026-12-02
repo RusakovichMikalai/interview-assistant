@@ -24,6 +24,8 @@ import { listInputs, recordPcm, resolveMic, startEchoCancel, type MicChoice, typ
 import { captureTrace, recordMac } from "./capture/mac";
 import { startSessionAudio } from "./capture/session-audio";
 import { captureReport, captureTest } from "./capture/capture-test";
+import { startFileLog } from "./file-log";
+import { modelsDir } from "./stt/models";
 
 // Entry for the Electron main process. Owns the hint window, the settings store
 // and the STT utility process. This is skeleton wiring; features land in later
@@ -229,8 +231,7 @@ function startSttProcess(): void {
   // Separate OS process keeps heavy STT work off the UI thread (see design D3).
   const proc = utilityProcess.fork(path.join(__dirname, "..", "utility", "stt-process.js"));
   sttProc = proc;
-  // shortcut: models from <app>/models (dev layout, not in git); move to the downloaded-model path when 5.x ships them.
-  const models = path.join(app.getAppPath(), "models");
+  const models = modelsDir(app.isPackaged, process.resourcesPath, app.getAppPath());
   proc.once("spawn", () =>
     proc.postMessage({ type: "start", modelDir: path.join(models, "sherpa-onnx-streaming-t-one-russian-2025-09-08"), vadModel: path.join(models, "silero_vad.onnx") }),
   );
@@ -266,7 +267,9 @@ async function startAudio(win: BrowserWindow): Promise<void> {
     onEvent: (role, e) => {
       if (e.type === "partial") return void toWin("transcript-partial", { role, text: e.text });
       toWin("transcript-partial", { role, text: "" });
-      if (e.text) hints?.turn({ role, text: e.text });
+      if (!e.text) return;
+      console.info(`stt ${role}: ${e.text}`);
+      hints?.turn({ role, text: e.text });
     },
     onDead: (role, reason) =>
       notify(`${role === "interviewer" ? "System audio" : "Microphone"} capture stopped (${reason}): no transcript from it`, "error"),
@@ -286,6 +289,7 @@ async function startInterview(): Promise<void> {
   const blocker = profiles.list().startBlocker;
   if (blocker) throw new Error(blocker);
   shell.state = "interview"; // set before the await: a second click returns above
+  console.info(`interview start: mode ${s.mode}, language ${s.language}`);
   syncLevels();
   let sess: InterviewSession;
   // The notice names the profile that takes the next turn: name and model (11.6).
@@ -340,6 +344,7 @@ async function startInterview(): Promise<void> {
 // Stop-interview hotkey: everything startInterview raised goes down, Settings comes back.
 function stopInterview(): void {
   if (shell.state !== "interview") return;
+  console.info("interview stop");
   globalShortcut.unregisterAll();
   toggleHide = undefined;
   stopSessionAudio?.();
@@ -364,14 +369,29 @@ function stopInterview(): void {
 const captureTestArg = process.argv.find((a) => a === "--capture-test" || a.startsWith("--capture-test="));
 
 app.whenReady().then(async () => {
+  // 11.10c: a tester sends this one file (macOS: ~/Library/Logs/Interview Assistant/main.log).
+  startFileLog(app.getPath("logs"));
+  process.on("unhandledRejection", (e) => console.error("unhandled rejection:", e));
+  console.info(`start: ${app.getName()} ${app.getVersion()}, ${process.platform} ${process.arch} ${process.getSystemVersion()}, electron ${process.versions.electron}, packaged ${app.isPackaged}`);
   if (captureTestArg) {
     const seconds = Number(captureTestArg.split("=")[1]) || 10;
     const dir = path.join(app.getPath("home"), "ia-capture-test");
+    // 5.5: the bundled models must load in the packaged app too.
+    startSttProcess();
+    const stt = new Promise<string>((done) => {
+      const timer = setTimeout(() => done("no answer in 30 s"), 30_000);
+      sttProc?.on("message", (m: { type?: string; message?: string }) => {
+        if (m?.type !== "started" && m?.type !== "error") return;
+        clearTimeout(timer);
+        done(m.type === "started" ? "started" : `error: ${m.message}`);
+      });
+    });
     const { ok, text } = captureReport(await captureTest(record, seconds, dir), `${process.platform} ${process.getSystemVersion()} electron ${process.versions.electron}`);
-    const full = captureTrace.length ? `${text}trace:\n${captureTrace.join("\n")}\n` : text;
+    const sttState = await stt;
+    const full = `${text}stt: ${sttState}\n${captureTrace.length ? `trace:\n${captureTrace.join("\n")}\n` : ""}`;
     writeFileSync(path.join(dir, "report.txt"), full);
     console.log(full);
-    return app.exit(ok ? 0 : 1);
+    return app.exit(ok && sttState === "started" ? 0 : 1);
   }
   store = new SettingsStore(path.join(app.getPath("userData"), "settings.json"));
   await store.load();

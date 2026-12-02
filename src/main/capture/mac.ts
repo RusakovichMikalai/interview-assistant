@@ -28,6 +28,11 @@ let ready: Promise<void> | undefined;
 const live = new Map<number, Live>();
 /** Capture page console (stage trace), for --capture-test's report. */
 export const captureTrace: string[] = [];
+// Also into the console, so the tester's main.log (11.10c) carries it during a real session.
+const note = (m: string): void => {
+  captureTrace.push(m);
+  console.info(`capture: ${m}`);
+};
 let nextId = 1;
 
 function capturePage(preload: string): Promise<void> {
@@ -36,11 +41,11 @@ function capturePage(preload: string): Promise<void> {
   session.defaultSession.setDisplayMediaRequestHandler((_req, callback) => {
     void desktopCapturer.getSources({ types: ["screen"] }).then(
       (s) => {
-        captureTrace.push(`display-media request: ${s.length} screen source(s)`);
+        note(`display-media request: ${s.length} screen source(s)`);
         callback(s[0] ? { video: s[0], audio: "loopback" } : {});
       },
       (e: Error) => {
-        captureTrace.push(`display-media request: getSources failed: ${e.message}`);
+        note(`display-media request: getSources failed: ${e.message}`);
         callback({});
       },
     );
@@ -56,7 +61,7 @@ function capturePage(preload: string): Promise<void> {
       autoplayPolicy: "no-user-gesture-required",
     },
   });
-  page.webContents.on("console-message", (e) => void captureTrace.push(e.message));
+  page.webContents.on("console-message", (e) => note(e.message));
   ready = page.loadFile(path.join(__dirname, "..", "..", "renderer", "capture.html"));
   page.on("closed", () => {
     page = ready = undefined;
@@ -69,6 +74,7 @@ function ended(id: number, reason: string): void {
   const l = live.get(id);
   if (!l) return;
   live.delete(id);
+  note(`[capture ${id}] ended: ${reason}`);
   l.proc.emit("error", new Error(reason));
   l.pcm.end();
 }
