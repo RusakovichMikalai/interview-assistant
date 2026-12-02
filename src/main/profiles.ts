@@ -59,7 +59,7 @@ export interface ProfileEdit {
   model?: string;
 }
 
-const TEST_REQUEST = { system: "Answer in one word.", turns: [], question: "ping" };
+const TEST_REQUEST = { system: "Answer in one word.", question: "ping" };
 
 export class Profiles {
   /** In memory: every app start checks again. A dropped entry makes a running check's result stale. */

@@ -53,18 +53,22 @@ function setup() {
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
-describe("HintPipeline (11.7)", () => {
-  it("streams deltas for a question turn, then done", async () => {
+// Feed a whole reply into stream i and let the pipeline consume it.
+async function reply(t: ReturnType<typeof setup>, i: number, ...chunks: string[]) {
+  await tick();
+  for (const c of chunks) t.streams[i].push(c);
+  t.streams[i].end();
+  await tick();
+  await tick();
+}
+
+describe("HintPipeline (11.7, 11.8g)", () => {
+  it("streams a HINT without its mark, then done", async () => {
     const t = setup();
-    t.p.turn({ role: "candidate", text: "hello" });
-    t.p.turn({ role: "interviewer", text: "What is a closure?" });
-    await tick();
-    expect(t.reqs[0].question).toBe("What is a closure?");
-    expect(t.reqs[0].turns).toEqual([{ role: "candidate", text: "hello" }]);
-    t.streams[0].push("- a fn");
-    t.streams[0].push(" with scope");
-    t.streams[0].end();
-    await tick();
+    t.p.turn({ role: "interviewer", text: "привет, ты знаешь что-нибудь об Ангуляр" });
+    await reply(t, 0, "HI", "NT\n- a fn", " with scope");
+    expect(t.reqs[0].question).toBe("Interviewer: привет, ты знаешь что-нибудь об Ангуляр");
+    expect(t.reqs[0].history).toEqual([]);
     expect(t.events).toEqual([
       { id: 1, delta: "- a fn", source: "p1" },
       { id: 1, delta: " with scope" },
@@ -75,39 +79,101 @@ describe("HintPipeline (11.7)", () => {
   it("holds back a NONE reply", async () => {
     const t = setup();
     t.p.turn({ role: "interviewer", text: "Why?" });
-    await tick();
-    t.streams[0].push("NO");
-    t.streams[0].push("NE");
-    t.streams[0].end();
-    await tick();
+    await reply(t, 0, "NO", "NE");
     expect(t.events).toEqual([{ id: 1, done: true }]);
   });
 
-  it("sends no request for a non-question turn; the hotkey asks for it", async () => {
+  it("filler starts no request but goes to the model with the next turn", async () => {
     const t = setup();
-    t.p.hotkey(); // nothing to ask yet
-    t.p.turn({ role: "interviewer", text: "Let us start." });
+    t.p.turn({ role: "interviewer", text: "угу" });
     await tick();
     expect(t.reqs).toHaveLength(0);
-    t.p.hotkey();
+    t.p.turn({ role: "candidate", text: "я работал с React" });
     await tick();
-    expect(t.reqs[0].question).toBe("Let us start.");
+    expect(t.reqs[0].question).toBe("Interviewer: угу\nCandidate: я работал с React");
   });
 
-  it("a newer request discards the running one", async () => {
+  it("sends the history and only the new turns; candidate turns ask too", async () => {
+    const t = setup();
+    t.p.turn({ role: "interviewer", text: "Q1?" });
+    await reply(t, 0, "HINT\n- a");
+    t.p.turn({ role: "candidate", text: "answer" });
+    await tick();
+    expect(t.reqs[1].question).toBe("Candidate: answer");
+    expect(t.reqs[1].history).toEqual([{ user: "Interviewer: Q1?", reply: "HINT\n- a" }]);
+  });
+
+  it("queues turns during a running reply instead of cancelling it", async () => {
     const t = setup();
     t.p.turn({ role: "interviewer", text: "One?" });
     await tick();
-    t.streams[0].push("- one");
+    t.streams[0].push("HINT\n- one");
     await tick();
-    t.p.turn({ role: "interviewer", text: "Two?" });
+    t.p.turn({ role: "interviewer", text: "ну, в общих чертах" });
+    t.p.turn({ role: "candidate", text: "ладно, расскажу" });
+    await tick();
+    expect(t.reqs).toHaveLength(1);
+    expect(t.aborts()).toBe(0);
+    await reply(t, 0, " more");
+    expect(t.events.filter((e) => e.discard)).toHaveLength(0);
+    expect(t.reqs).toHaveLength(2);
+    expect(t.reqs[1].question).toBe("Interviewer: ну, в общих чертах\nCandidate: ладно, расскажу");
+  });
+
+  it("ADD extends the active hint; DONE closes it; a late ADD is dropped", async () => {
+    const t = setup();
+    t.p.turn({ role: "interviewer", text: "RxJS?" });
+    await reply(t, 0, "HINT\n- streams");
+    t.p.turn({ role: "candidate", text: "это потоки" });
+    await reply(t, 1, "ADD\n- unsubscribe");
+    expect(t.events).toContainEqual({ id: 1, add: 2, delta: "- unsubscribe", source: "p1" });
+    t.p.turn({ role: "interviewer", text: "достаточно, переходим дальше" });
+    await reply(t, 2, "DONE");
+    expect(t.events).toContainEqual({ id: 1, closed: true });
+    t.p.turn({ role: "candidate", text: "ещё скажу про операторы" });
+    await reply(t, 3, "ADD\n- late");
+    expect(t.events.filter((e) => e.delta === "- late")).toHaveLength(0);
+  });
+
+  it("a supplement is unlimited while its question is current", async () => {
+    const t = setup();
+    t.p.turn({ role: "interviewer", text: "Q?" });
+    await reply(t, 0, "HINT\n- a");
+    for (let i = 1; i <= 3; i++) {
+      t.p.turn({ role: "candidate", text: `part ${i}` });
+      await reply(t, i, `ADD\n- x${i}`);
+    }
+    expect(t.events.filter((e) => e.add !== undefined && e.id === 1)).toHaveLength(3);
+  });
+
+  it("a failed request leaves its turns for the next one and does not retry by itself", async () => {
+    const t = setup();
+    t.p.turn({ role: "interviewer", text: "Why?" });
+    await tick();
+    t.streams[0].fail(new Error("boom"));
+    await tick();
+    await tick();
+    expect(t.events).toEqual([{ id: 1, error: "boom" }]);
+    expect(t.reqs).toHaveLength(1);
+    t.p.turn({ role: "interviewer", text: "Hello?" });
+    await tick();
+    expect(t.reqs[1].question).toBe("Interviewer: Why?\nInterviewer: Hello?");
+  });
+
+  it("the hotkey cancels the running reply and asks for a hint now", async () => {
+    const t = setup();
+    t.p.hotkey(); // nothing to ask yet
+    expect(t.reqs).toHaveLength(0);
+    t.p.turn({ role: "interviewer", text: "Let us start." });
+    await tick();
+    t.streams[0].push("HINT\n- x");
+    await tick();
+    t.p.hotkey();
     await tick();
     expect(t.aborts()).toBe(1);
     expect(t.events).toContainEqual({ id: 1, discard: true });
-    t.streams[0].push("late");
-    t.streams[0].end();
-    await tick();
-    expect(t.events.filter((e) => e.id === 1 && e.delta === "late")).toHaveLength(0);
+    expect(t.reqs[1].question).toContain("Interviewer: Let us start.");
+    expect(t.reqs[1].question).toContain("hint hotkey");
   });
 
   it("early start after 300 ms of silence; speech discards it", async () => {
@@ -119,28 +185,23 @@ describe("HintPipeline (11.7)", () => {
     t.timers.advance(1);
     await tick();
     expect(t.reqs).toHaveLength(1);
+    expect(t.reqs[0].question).toBe("Interviewer: How does GC work?");
     t.p.speech();
     expect(t.aborts()).toBe(1);
     expect(t.events).toEqual([{ id: 1, discard: true }]);
   });
 
-  it("a final turn equal to the early start keeps it", async () => {
+  it("a final turn equal to the early start keeps it and is not sent twice", async () => {
     const t = setup();
     t.p.silence("How does GC work?");
     t.timers.advance(300);
     await tick();
     t.p.turn({ role: "interviewer", text: "How does GC work?" });
-    await tick();
+    await reply(t, 0, "HINT\n- gc");
     expect(t.reqs).toHaveLength(1);
     expect(t.aborts()).toBe(0);
-  });
-
-  it("an error reaches the overlay", async () => {
-    const t = setup();
-    t.p.turn({ role: "interviewer", text: "Why?" });
+    t.p.turn({ role: "candidate", text: "mark and sweep" });
     await tick();
-    t.streams[0].fail(new Error("boom"));
-    await tick();
-    expect(t.events).toEqual([{ id: 1, error: "boom" }]);
+    expect(t.reqs[1].question).toBe("Candidate: mark and sweep");
   });
 });

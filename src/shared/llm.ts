@@ -7,11 +7,19 @@ export interface Turn {
   text: string;
 }
 
+/** One earlier request of the session and the model's reply to it. */
+export interface Exchange {
+  user: string;
+  reply: string;
+}
+
 export interface LlmRequest {
   system: string;
   /** Cached context prefix (CV, vacancy, notes). Assembled in the hints layer. */
   prefix?: string;
-  turns: Turn[];
+  /** Earlier exchanges of the session, oldest first (11.8g). A warm subscription
+   *  process already holds them and gets only `question`. */
+  history?: Exchange[];
   question: string;
 }
 

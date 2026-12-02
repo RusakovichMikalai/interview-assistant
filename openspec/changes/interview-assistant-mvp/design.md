@@ -66,8 +66,12 @@ HR audio -> VAD -> partial STT --300 ms silence--> speculative LLM request
                                   |                     |
                      speech resumes: cancel        first token -> overlay
 ```
-- Prompt: short system prompt + cached prefix (CV, vacancy, notes) + last N turns + question. Answer 3-5 bullets in session language, or `NONE` when the turn is not a question.
-- Trigger modes: hotkey, every HR turn, questions only (model returns `NONE` for non-questions).
+- Context (11.8g): the model holds the whole session conversation: prefix (CV, vacancy, notes) once, then every turn of both sides with role labels, plus marks of the hints already shown. Only new turns are sent with each request. Subscription: the warm CLI process keeps the history itself (first message = instructions + prefix + turns so far, later messages = new turns only; a respawn resends the full transcript once). HTTP adapters send the full history; its unchanged start hits the provider prompt cache (`cache_control` on Anthropic, automatic prefix cache on DeepSeek/OpenAI-compatible). shortcut: no summary of old turns; add one when a transcript passes ~50k tokens.
+- Decision (11.8g): a request follows every finished turn of either side except pure filler; no regex decides "is it a question". The reply starts with an action mark: `HINT` (new hint), `ADD` (supplement to the active hint for the current question; unlimited count; only after a candidate turn closed by silence), `DONE` (topic closed; active hint dimmed), `NONE` (no change). The pipeline holds the stream until the mark is known, as it did for `NONE`.
+- Supplements apply only to the active hint: once a newer `HINT` or a `DONE` replaced it, a late `ADD` is dropped in code even if the model sent it.
+- Queue, not cancel (11.8g): turns that finish during a running reply wait and go in one request after it ends, so a filler or side remark never kills a hint in progress. The hotkey and the early start still follow D5 above.
+- Alternative: keyword/regex pre-filter for questions (`looksLikeQuestion`). Rejected 2026-12-02: misses questions inside phrases ("привет, ты знаешь что-нибудь об Ангуляр") and questions split over turns. Alternative: last N turns only. Rejected: the model must follow the whole conversation to judge supplements and closed topics.
+- Cost: about one request per finished turn of either side (estimate 100-200 per interview hour, to be measured); on the subscription this spends the message limit.
 
 ### D6. LLM profiles and router
 - Profile: name, adapter (`anthropic`, `openai-compatible`, `claude-subscription`), baseURL, model id, key ref, `active` flag. Keys stored with Electron `safeStorage`; config holds only a reference. Profiles are kept in a user-ordered list; settings hold `primaryProfileId`.

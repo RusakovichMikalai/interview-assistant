@@ -10,7 +10,7 @@ import {
 } from "../src/shared/llm";
 import type { AdapterKind } from "../src/shared/settings";
 
-const REQ: LlmRequest = { system: "s", turns: [], question: "q?" };
+const REQ: LlmRequest = { system: "s", question: "q?" };
 const flush = () => new Promise<void>((r) => setImmediate(r));
 
 // A stream whose tokens/errors are pushed by the test.

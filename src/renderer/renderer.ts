@@ -5,7 +5,7 @@ import { bindProtectionToggle, contentProtectionState, renderProtection } from "
 import { renderShareNotice } from "./share-notice.js";
 import { TABS, buildTabs } from "./tabs/index.js";
 import { renderWarmupNotice } from "./warmup-notice.js";
-import { HintFeed } from "./hint-feed.js";
+import { ADD_MARK, HintFeed } from "./hint-feed.js";
 import { renderBullets, renderFeed, renderTranscript, type Turn } from "./overlay.js";
 
 const params = new URLSearchParams(location.search);
@@ -65,7 +65,16 @@ if (interview || chat) {
   const error = document.getElementById("hint-error");
   const feed = new HintFeed();
   let lastId = -1;
+  let lastAdd = -1;
+  // 11.8g: "+" lines the newest hint had before the streaming supplement; null once it is in view.
+  let addFrom: number | null = null;
+  // Index among the "+" lines of the newest supplement's first line: highlighted until the next hint.
+  let fresh: number | null = null;
+  const plusItems = (): Element[] =>
+    [...(feedEl?.lastElementChild?.children ?? [])].filter((li) => li.textContent?.startsWith(ADD_MARK));
   window.app?.on("hint", (e) => {
+    if (e.add !== undefined && e.add !== lastAdd) fresh = addFrom = plusItems().length;
+    else if (e.delta !== undefined && e.add === undefined && e.id !== lastId) fresh = null;
     feed.apply(e);
     const hints = feed.feed;
     if (feedEl) {
@@ -73,9 +82,21 @@ if (interview || chat) {
       if (e.id === lastId && !e.discard && !e.error && last && hints.length === feedEl.childElementCount) renderBullets(last, hints.at(-1)!);
       else renderFeed(feedEl, hints);
       // 11.8d: a new hint jumps into view once; instant, smooth scroll does not run in the unfocused band.
-      if (e.delta !== undefined && e.id !== lastId) (feedEl.lastElementChild as HTMLElement | null)?.scrollIntoView({ block: "start" });
+      if (e.delta !== undefined && e.add === undefined && e.id !== lastId) (feedEl.lastElementChild as HTMLElement | null)?.scrollIntoView({ block: "start" });
+      // 11.8g: a new supplement jumps into view once its first line exists; the first chunk is often only "-".
+      // A repaint rebuilds the items, so the highlight is set again after each one.
+      if (fresh !== null) plusItems()[fresh]?.classList.add("fresh");
+      if (e.add !== undefined && addFrom !== null) {
+        const first = plusItems()[addFrom];
+        if (first) {
+          first.scrollIntoView({ block: "start" });
+          addFrom = null;
+        }
+      }
+      feedEl.classList.toggle("closed", feed.lastClosed);
     }
-    if (e.delta !== undefined) lastId = e.id;
+    if (e.delta !== undefined && e.add === undefined) lastId = e.id;
+    if (e.add !== undefined) lastAdd = e.add;
     if (error) {
       error.textContent = feed.error;
       error.hidden = !feed.error;
@@ -106,7 +127,7 @@ if (interview || chat) {
     const el = document.scrollingElement;
     // Instant, not smooth: the band window never has focus and the smooth animation does not run there.
     if (el && (a === "scroll-up" || a === "scroll-down"))
-      el.scrollTop += (a === "scroll-up" ? -0.4 : 0.4) * window.innerHeight;
+      el.scrollTop += (a === "scroll-up" ? -0.2 : 0.2) * window.innerHeight;
     // 11.8f: only a diagram scrolls sideways - the lowest one at least partly in view.
     if (a === "scroll-left" || a === "scroll-right") {
       const box = [...document.querySelectorAll<HTMLElement>("li.diagram")]

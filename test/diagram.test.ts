@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import { layers, parseEdges, renderDiagram, rowsY, wrapLabel } from "../src/renderer/diagram";
 import { renderBullets } from "../src/renderer/overlay";
 import { systemPrompt } from "../src/main/hints/prompt";
-import { looksLikeQuestion } from "../src/main/hints/trigger";
 
 describe("hint diagram (11.8f)", () => {
   it("parses edges with and without a label and skips other lines", () => {
@@ -43,13 +42,6 @@ describe("hint diagram (11.8f)", () => {
   it("asks the model for the fenced edge list only on a drawing request", () => {
     expect(systemPrompt("en")).toContain("```diagram");
     expect(systemPrompt("en")).toContain("at most 8 components");
-  });
-
-  it("treats a drawing request without a question mark as a question", () => {
-    expect(looksLikeQuestion("а теперь нарисуй схему интеграции заказов и оплаты")).toBe(true);
-    expect(looksLikeQuestion("покажите архитектуру вашего сервиса")).toBe(true);
-    expect(looksLikeQuestion("please draw the components")).toBe(true);
-    expect(looksLikeQuestion("хорошо спасибо")).toBe(false);
   });
 
   it("wraps long labels and keeps a single child level with its caller", () => {

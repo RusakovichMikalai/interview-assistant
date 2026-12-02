@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FEED_SIZE, HintFeed, parseBullets } from "../src/renderer/hint-feed";
+import { ADD_MARK, FEED_SIZE, HintFeed, parseBullets } from "../src/renderer/hint-feed";
 
 describe("parseBullets (11.7)", () => {
   it("strips list markers and blank lines", () => {
@@ -40,5 +40,20 @@ describe("HintFeed (11.7)", () => {
     expect(f.error).toBe("down");
     f.apply({ id: 2, delta: "- ok" });
     expect(f.error).toBe("");
+  });
+
+  it("appends supplements under their hint and dims a closed hint (11.8g)", () => {
+    const f = new HintFeed();
+    f.apply({ id: 1, delta: "- a", source: "p1" });
+    f.apply({ id: 1, done: true });
+    f.apply({ id: 1, add: 2, delta: "- b", source: "p1" });
+    f.apply({ id: 2, done: true });
+    f.apply({ id: 1, add: 3, delta: "- c" });
+    expect(f.feed).toEqual([["a", `${ADD_MARK}b`, `${ADD_MARK}c`]]);
+    expect(f.lastClosed).toBe(false);
+    f.apply({ id: 1, closed: true });
+    expect(f.lastClosed).toBe(true);
+    f.apply({ id: 5, delta: "- new" });
+    expect(f.lastClosed).toBe(false);
   });
 });

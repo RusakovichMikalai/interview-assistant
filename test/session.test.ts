@@ -113,7 +113,7 @@ describe("Router head (11.6)", () => {
     const router = buildRouter(settings([api, api2]), new ManualTimers(), { fetchImpl });
     const heads: string[] = [];
     router.onHeadChange = (h) => heads.push(h);
-    const r = await router.run({ system: "s", turns: [], question: "q" });
+    const r = await router.run({ system: "s", question: "q" });
     for await (const _ of r.stream) void _;
     expect(r.source).toBe("api2");
     expect(heads).toEqual(["api2"]);
@@ -141,7 +141,7 @@ describe("Profiles.router (11.6)", () => {
     auth.length = 0;
     const router = await profiles.router(new ManualTimers());
     expect(router.chainProfileIds()).toEqual([p.id]);
-    const r = await router.run({ system: "s", turns: [], question: "q" });
+    const r = await router.run({ system: "s", question: "q" });
     for await (const _ of r.stream) void _;
     expect(auth).toContain("Bearer k-groq");
   });

@@ -5,7 +5,7 @@ import { AdapterError, LimitError, type LlmRequest } from "../src/shared/llm";
 
 const REQ: LlmRequest = {
   system: "be brief",
-  turns: [{ role: "interviewer", text: "hi" }],
+  history: [{ user: "Interviewer: hi", reply: "NONE" }],
   question: "explain closures",
 };
 

@@ -15,7 +15,7 @@ export type WarmState = "cold" | "warming" | "ready" | "failed";
 type Warmable = LlmAdapter & { warmUp(): Promise<void>; readonly warm: boolean };
 const isWarmable = (a: LlmAdapter): a is Warmable => typeof (a as Partial<Warmable>).warmUp === "function";
 
-const PING = { system: "Answer in one word.", turns: [], question: "ping" };
+const PING = { system: "Answer in one word.", question: "ping" };
 
 export class InterviewSession {
   private state: WarmState;

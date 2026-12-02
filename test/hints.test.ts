@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { assembleRequest, buildPrefix, systemPrompt } from "../src/main/hints/prompt";
-import { HintState, HintTrigger, isNone, looksLikeQuestion, type TriggerMode } from "../src/main/hints/trigger";
+import { assembleRequest, buildPrefix, formatTurns, systemPrompt } from "../src/main/hints/prompt";
+import { isFiller, parseMark } from "../src/main/hints/trigger";
 import { SpeculativeStarter, type Cancelable } from "../src/main/hints/speculative";
 import { LatencyLog } from "../src/main/hints/latency";
 import { ManualTimers } from "../src/main/llm/timers";
@@ -22,17 +22,21 @@ describe("prompt assembly (7.1)", () => {
     expect(req.question).toBe("tell me about yourself");
   });
 
-  it("keeps only the last N turns and sets language + NONE instruction", () => {
-    const turns: Turn[] = Array.from({ length: 15 }, (_, i) => ({
-      role: i % 2 ? "candidate" : "interviewer",
-      text: `t${i}`,
-    }));
-    const req = assembleRequest({ cv: "x" }, "ru", turns, "q?", { lastN: 4 });
-    expect(req.turns).toHaveLength(4);
-    expect(req.turns[0].text).toBe("t11");
+  it("sends the whole history, the language and the action marks (11.8g)", () => {
+    const history = Array.from({ length: 15 }, (_, i) => ({ user: `Interviewer: q${i}`, reply: "NONE" }));
+    const req = assembleRequest({ cv: "x" }, "ru", history, "Interviewer: q15");
+    expect(req.history).toHaveLength(15);
     expect(req.prefix).toContain("x");
     expect(systemPrompt("ru")).toMatch(/Russian/);
-    expect(req.system).toMatch(/NONE/);
+    for (const m of ["HINT", "ADD", "DONE", "NONE"]) expect(req.system).toContain(m);
+  });
+
+  it("labels the new turns by role", () => {
+    const turns: Turn[] = [
+      { role: "interviewer", text: "привет" },
+      { role: "candidate", text: "привет" },
+    ];
+    expect(formatTurns(turns)).toBe("Interviewer: привет\nCandidate: привет");
   });
 });
 
@@ -48,55 +52,35 @@ describe("band does not change the hint (8.7)", () => {
   });
 });
 
-describe("trigger modes (7.2)", () => {
-  function setup(mode: TriggerMode) {
-    const calls: { reason: string; q: string }[] = [];
-    const t = new HintTrigger(mode, (reason, q) => calls.push({ reason, q }));
-    return { t, calls };
-  }
-
-  it("hotkey mode: only the hotkey fires", () => {
-    const { t, calls } = setup("hotkey");
-    t.interviewerTurnFinished("What is a closure?");
-    expect(calls).toHaveLength(0);
-    t.hotkey("What is a closure?");
-    expect(calls).toEqual([{ reason: "hotkey", q: "What is a closure?" }]);
+describe("action marks and filler (11.8g)", () => {
+  it("holds the stream while it may still be a mark", () => {
+    expect(parseMark("")).toBeNull();
+    expect(parseMark("HI")).toBeNull();
+    expect(parseMark("A")).toBeNull();
+    expect(parseMark("NONE")).toBeNull();
+    expect(parseMark("NONE", true)).toEqual({ mark: "NONE", body: "" });
+    expect(parseMark("", true)).toEqual({ mark: "NONE", body: "" });
   });
 
-  it("every-turn mode: each finished turn fires", () => {
-    const { t, calls } = setup("every-turn");
-    t.interviewerTurnFinished("Let me introduce the team.");
-    expect(calls).toHaveLength(1);
-    expect(calls[0].reason).toBe("turn");
+  it("reads the mark and strips it from the body", () => {
+    expect(parseMark("HINT\n- a")).toEqual({ mark: "HINT", body: "- a" });
+    expect(parseMark("ADD: - b")).toEqual({ mark: "ADD", body: "- b" });
+    expect(parseMark("DONE\n")).toEqual({ mark: "DONE", body: "" });
   });
 
-  it("questions-only mode: only question-like turns fire", () => {
-    const { t, calls } = setup("questions-only");
-    t.interviewerTurnFinished("Let me introduce the team.");
-    expect(calls).toHaveLength(0);
-    t.interviewerTurnFinished("How would you scale this?");
-    expect(calls).toHaveLength(1);
-    t.hotkey("Let me introduce the team."); // hotkey still fires on a non-question
-    expect(calls).toHaveLength(2);
+  it("a reply without a mark is a hint", () => {
+    expect(parseMark("- a closure")).toEqual({ mark: "HINT", body: "- a closure" });
+    expect(parseMark("A closure is")).toEqual({ mark: "HINT", body: "A closure is" });
+    expect(parseMark("HINTS are", true)).toEqual({ mark: "HINT", body: "HINTS are" });
   });
 
-  it("detects questions in ru and en", () => {
-    expect(looksLikeQuestion("Расскажи о себе")).toBe(true);
-    // T-one gives no punctuation, so the polite imperative must match on its own.
-    expect(looksLikeQuestion("расскажите о своём опыте с angular")).toBe(true);
-    expect(looksLikeQuestion("объясните разницу")).toBe(true);
-    expect(looksLikeQuestion("What is REST?")).toBe(true);
-    expect(looksLikeQuestion("Договорились.")).toBe(false);
-  });
-
-  it("NONE result keeps the previous hint", () => {
-    const s = new HintState();
-    s.apply(["first hint"]);
-    expect(isNone("NONE")).toBe(true);
-    s.apply("NONE");
-    expect(s.bullets).toEqual(["first hint"]);
-    s.apply(["second hint"]);
-    expect(s.bullets).toEqual(["second hint"]);
+  it("skips only pure filler", () => {
+    expect(isFiller("Угу.")).toBe(true);
+    expect(isFiller("так, хорошо")).toBe(true);
+    expect(isFiller("ok")).toBe(true);
+    expect(isFiller("да")).toBe(false);
+    expect(isFiller("привет, ты знаешь что-нибудь об Ангуляр")).toBe(false);
+    expect(isFiller("хорошо, достаточно, переходим дальше")).toBe(false);
   });
 });
 

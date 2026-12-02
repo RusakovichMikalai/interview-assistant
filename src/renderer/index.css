@@ -23,6 +23,12 @@ body.settings button, body.settings select { font: inherit; }
 #hint-feed ul.hint { margin: 4px 0; padding-left: 18px; color: #9e9e9e; }
 #hint-feed ul.hint:last-child { color: inherit; font-weight: 600; }
 #hint-feed ul.hint:last-child li:first-child { background: #e8f0fe; border-radius: 3px; }
+/* 11.8g: the model closed the newest hint's topic: it fades like the older ones. */
+#hint-feed.closed ul.hint:last-child { color: #9e9e9e; font-weight: normal; }
+#hint-feed.closed ul.hint:last-child li:first-child { background: none; }
+/* 11.8g: a fresh supplement takes the highlight from the hint's first line. */
+#hint-feed ul.hint:last-child li.fresh { background: #e8f0fe; border-radius: 3px; }
+#hint-feed ul.hint:last-child:has(li.fresh) li:first-child, #hint-feed.closed ul.hint:last-child li.fresh { background: none; }
 /* 11.8f: a diagram is drawn at natural size, at most the window height, its width follows the aspect ratio;
    a wider one scrolls sideways inside its own box (wheel or Ctrl+Shift+Left/Right), text never does. */
 li.diagram { list-style: none; margin: 4px 0 4px -18px; overflow-x: auto; overflow-y: hidden; }
@@ -33,6 +39,8 @@ li.diagram .edge-label { fill: #333; paint-order: stroke; stroke: #fff; stroke-w
 body.band-hints #transcript { display: none; }
 /* The newest hint is last in the page; without room below it the jump stops at the bottom edge, one line in view. */
 body.band-hints #hint-feed ul.hint:last-child { min-height: 100vh; }
+/* 11.8g: room below a supplement too, so the jump puts its first line at the top. */
+body.band-hints #hint-feed ul.hint:last-child:has(li.fresh) { padding-bottom: 100vh; }
 body.chat > :not(#interview-view), body.chat #interview-view > :not(#transcript) { display: none; }
 /* Messenger-style transcript: interviewer left on light yellow, the candidate right on light green. */
 #transcript { display: flex; flex-direction: column; gap: 4px; }

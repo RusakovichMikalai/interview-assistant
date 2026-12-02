@@ -11,10 +11,10 @@ import { AdapterError, LimitError, type LlmAdapter, type LlmRequest, type Stream
 // content items), a terminal `result` event, and proactive `rate_limit_event`s
 // carrying `resetsAt` (epoch SECONDS) per window.
 //
-// shortcut: the per-request system/prefix is folded into the user text. A static
-// session prefix could instead be passed once via `--append-system-prompt` for
-// prompt caching (seen warming to ~31k cached tokens in the spike); upgrade when
-// the hints layer separates the static CV/vacancy prefix from the live turn.
+// The process keeps the conversation (11.8g): the first hint message carries the
+// system text, prefix and the session history so far; later ones carry only the
+// new question while the process holds exactly `req.history`. A respawn, an
+// aborted or failed turn resends the whole context once.
 
 /** Minimal child-process surface, injectable so tests use a fake CLI. */
 export interface ChildProc {
@@ -46,9 +46,10 @@ type Event =
   | { type: "done" }
   | { type: "other" };
 
-function encodeRequest(req: LlmRequest): string {
-  const context = [req.prefix, req.system].filter(Boolean).join("\n\n");
-  const history = req.turns.map((t) => `${t.role}: ${t.text}`).join("\n");
+/** `full`: the process lacks the context, so send system, prefix and history too. */
+function encodeRequest(req: LlmRequest, full: boolean): string {
+  const context = full ? [req.prefix, req.system].filter(Boolean).join("\n\n") : "";
+  const history = full ? (req.history ?? []).map((x) => `${x.user}\n\nYour reply: ${x.reply}`).join("\n\n") : "";
   const text = [context, history, req.question].filter(Boolean).join("\n\n");
   return JSON.stringify({ type: "user", message: { role: "user", content: [{ type: "text", text }] } });
 }
@@ -119,6 +120,8 @@ class TurnSink {
   warned = false;
   /** Set once a delta arrived; the final whole `assistant` message then repeats it. */
   streamed = false;
+  /** History length the process holds once this turn completes; undefined for a request without history. */
+  after?: number;
   private q: Array<{ v: string } | { err: Error } | { done: true }> = [];
   private waiter: (() => void) | null = null;
 
@@ -161,6 +164,8 @@ class ClaudeSubscription implements LlmAdapter {
   private child: ChildProc | null = null;
   private active: TurnSink | null = null;
   private restarts = 0;
+  /** Exchanges of the session history the process holds; -1 = unknown, send the full context. */
+  private held = -1;
   private loggedOut = false;
   /** True once a turn completed on the current process (CLI start + cold API call paid). */
   private warmed = false;
@@ -227,7 +232,11 @@ class ClaudeSubscription implements LlmAdapter {
       try {
         this.ensureChild();
         this.active = sink;
-        this.child!.writeLine(encodeRequest(req));
+        const n = req.history?.length;
+        this.child!.writeLine(encodeRequest(req, n === undefined || this.held !== n));
+        // Unknown until the turn completes: an abort or failure leaves a half turn in the process.
+        this.held = -1;
+        sink.after = n === undefined ? undefined : n + 1;
       } catch (e) {
         sink.fail(new AdapterError(`cannot start subscription process: ${(e as Error).message}`));
       }
@@ -247,6 +256,7 @@ class ClaudeSubscription implements LlmAdapter {
   dispose(): void {
     this.child?.kill();
     this.child = null;
+    this.held = -1;
   }
 
   private ensureChild(): void {
@@ -295,6 +305,7 @@ class ClaudeSubscription implements LlmAdapter {
             const s = this.active;
             this.active = null;
             this.warmed = true;
+            if (s.after !== undefined) this.held = s.after;
             s.end();
             break;
           }
@@ -309,6 +320,7 @@ class ClaudeSubscription implements LlmAdapter {
     // Stream ended: the process exited; a respawn starts cold.
     if (this.child === child) this.child = null;
     this.warmed = false;
+    this.held = -1;
     if (this.active) {
       const s = this.active;
       this.active = null;
@@ -322,7 +334,7 @@ class ClaudeSubscription implements LlmAdapter {
 }
 
 /** Tiny warm-up turn: short reply, minimal quota. */
-const WARMUP_REQUEST: LlmRequest = { system: "", turns: [], question: "Reply with one word: ok" };
+const WARMUP_REQUEST: LlmRequest = { system: "", question: "Reply with one word: ok" };
 
 export function claudeSubscriptionAdapter(
   cfg: SubscriptionConfig,

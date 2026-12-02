@@ -8,7 +8,7 @@ import {
 import { AdapterError, LimitError, type LlmRequest } from "../src/shared/llm";
 import { flush, spawner } from "./fake-claude";
 
-const REQ: LlmRequest = { system: "s", turns: [], question: "q?" };
+const REQ: LlmRequest = { system: "s", question: "q?" };
 
 // Real `claude -p` stream-json event shapes (captured in spike 1.4).
 const assistantText = (text: string) => ({ type: "assistant", message: { content: [{ type: "text", text }] } });
@@ -56,6 +56,31 @@ describe("subscriptionEnv (6.3)", () => {
 });
 
 describe("claude-subscription adapter (6.3)", () => {
+  it("sends the full context once, then only new turns; an abort resends it (11.8g)", async () => {
+    const sp = spawner();
+    const a = claudeSubscriptionAdapter({ profileId: "sub", spawn: sp.spawn });
+    const text = (i: number) => JSON.parse(sp.children[0].writes[i]).message.content[0].text as string;
+    const turn = async (req: LlmRequest) => {
+      const s = a.start(req);
+      await flush();
+      sp.children[0].emit(resultDone());
+      await collect(s.tokens);
+    };
+    await turn({ system: "SYS", prefix: "CV", history: [], question: "Interviewer: q1" });
+    expect(text(0)).toContain("SYS");
+    expect(text(0)).toContain("CV");
+    const h1 = [{ user: "Interviewer: q1", reply: "NONE" }];
+    await turn({ system: "SYS", prefix: "CV", history: h1, question: "Candidate: a1" });
+    expect(text(1)).toBe("Candidate: a1");
+    // Aborted turn: the process holds an unknown state, so the next one carries everything.
+    const h2 = [...h1, { user: "Candidate: a1", reply: "NONE" }];
+    a.start({ system: "SYS", history: h2, question: "Interviewer: q2" }).abort();
+    await turn({ system: "SYS", history: h2, question: "Interviewer: q3" });
+    expect(text(3)).toContain("SYS");
+    expect(text(3)).toContain("Candidate: a1");
+    expect(text(3)).toContain("Interviewer: q3");
+  });
+
   it("streams text events of a warm turn and forwards the request", async () => {
     const sp = spawner();
     const a = claudeSubscriptionAdapter({ profileId: "sub", spawn: sp.spawn });

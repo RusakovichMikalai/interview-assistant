@@ -19,7 +19,7 @@ import { DEFAULT_SETTINGS, type LlmProfile, type Settings } from "../src/shared/
 import { ManualTimers } from "../src/main/llm/timers";
 import type { LlmAdapter, StreamSession } from "../src/shared/llm";
 
-const req = { system: "s", turns: [], question: "q" };
+const req = { system: "s", question: "q" };
 
 function okAdapter(chunks: string[]): LlmAdapter {
   return {
@@ -172,7 +172,7 @@ describe("single chain (11.5b)", () => {
     const spawn = vi.fn(() => { throw new Error("stop"); });
     const sub = profileFromPreset({ presetId: "claude-subscription", model: "claude-haiku-5-5" });
     expect(sub).toMatchObject({ adapter: "claude-subscription", name: "Claude subscription", keyRef: undefined });
-    void testProfile(adapterFromProfile(sub, { spawn }), { system: "", turns: [], question: "q" }).catch(() => {});
+    void testProfile(adapterFromProfile(sub, { spawn }), { system: "", question: "q" }).catch(() => {});
     expect(spawn).toHaveBeenCalledWith("claude-haiku-5-5");
     expect(subscriptionArgs("claude-haiku-5-5")).toEqual(expect.arrayContaining(["--model", "claude-haiku-5-5"]));
   });

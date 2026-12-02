@@ -19,11 +19,23 @@ export interface HttpAdapterConfig {
 type Msg = { role: "user" | "assistant"; content: string };
 
 function toMessages(req: LlmRequest): Msg[] {
-  const msgs: Msg[] = req.turns.map((t) => ({
-    role: t.role === "candidate" ? "assistant" : "user",
-    content: t.text,
-  }));
+  const msgs: Msg[] = (req.history ?? []).flatMap((x): Msg[] => [
+    { role: "user", content: x.user },
+    { role: "assistant", content: x.reply },
+  ]);
   msgs.push({ role: "user", content: req.question });
+  return msgs;
+}
+
+/** Anthropic prompt cache (11.8g): one breakpoint after the last earlier reply caches the
+ *  system text and the whole history, so a request pays only for the new turns. */
+function anthropicMessages(req: LlmRequest): unknown[] {
+  const msgs: unknown[] = toMessages(req);
+  const i = msgs.length - 2;
+  if (i > 0) {
+    const m = msgs[i] as Msg;
+    msgs[i] = { role: m.role, content: [{ type: "text", text: m.content, cache_control: { type: "ephemeral" } }] };
+  }
   return msgs;
 }
 
@@ -81,7 +93,7 @@ export function anthropicAdapter(cfg: HttpAdapterConfig): LlmAdapter {
         max_tokens: cfg.maxTokens ?? 1024,
         stream: true,
         system: systemText(req),
-        messages: toMessages(req),
+        messages: anthropicMessages(req),
       });
       return httpStream(
         (signal) =>
